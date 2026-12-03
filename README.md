@@ -2,8 +2,12 @@
 
 Приложение для Windows x64 с управлением VPN, zapret и TgWs Proxy.
 
-- [Скачать ZapretManager.exe](https://github.com/rubotadatel/zapret-manager/releases/latest/download/ZapretManager.exe)
-- [Скачать исходники с инструкцией сборки](https://github.com/rubotadatel/zapret-manager/releases/latest/download/ZapretManager-source.zip)
-- [Посмотреть релизы](https://github.com/rubotadatel/zapret-manager/releases)
+Сборка Windows, исходники и контрольные суммы SHA-256 доступны на странице [релизов](https://github.com/rubotadatel/zapret-manager/releases).
 
 На вкладке VPN можно добавить ссылку, подписку или YAML-файл Clash/Mihomo. Кнопка «Проверить через VPN» сортирует серверы по времени ответа HTTPS и позволяет подключиться к самому быстрому.
+
+При запуске приложение проверяет наличие новой версии менеджера. Повторить проверку можно кнопкой «Проверить обновление Zapret Manager» на вкладке «Обновления».
+
+## Если сработал Microsoft Defender
+
+Оставьте обнаруженный файл в карантине. Сообщите разработчику версию приложения, название обнаружения из **Журнала защиты** и SHA-256, указанный на странице релиза GitHub. Разработчик может запросить пересмотр срабатывания через [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission).
