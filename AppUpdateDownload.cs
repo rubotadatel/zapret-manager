@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Cache;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -31,21 +32,24 @@ internal static class ZapretUpdateDownload
     }
 
     internal static void Download(string version, string sha256, long size, string destination,
-        CancellationToken cancellation)
+        CancellationToken cancellation, Action<long> reportBytes)
     {
         ValidateMetadata(version, sha256, size);
         var source = new Uri(ReleasePath + version + "/ZapretManager.exe");
         bool created = false;
         using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
         {
-            deadline.CancelAfter(TimeSpan.FromMinutes(5));
+            deadline.CancelAfter(TimeSpan.FromMinutes(30));
             try
             {
                 using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                     StreamBufferSize, FileOptions.SequentialScan))
                 {
                     created = true;
-                    DownloadAsset(source, size, output, deadline.Token);
+                    TransferWithRetry(output, deadline.Token, () => {
+                        reportBytes(0);
+                        DownloadAsset(source, size, output, deadline.Token, reportBytes);
+                    });
                     output.Flush(true);
                 }
                 deadline.Token.ThrowIfCancellationRequested();
@@ -53,7 +57,7 @@ internal static class ZapretUpdateDownload
                 MarkInternetZone(destination);
                 deadline.Token.ThrowIfCancellationRequested();
             }
-            catch (Exception error)
+            catch
             {
                 if (created)
                 {
@@ -64,20 +68,68 @@ internal static class ZapretUpdateDownload
                 cancellation.ThrowIfCancellationRequested();
                 if (deadline.IsCancellationRequested)
                     throw new TimeoutException("Время загрузки обновления истекло.");
-                if (error is WebException)
-                    throw new IOException("Не удалось скачать обновление с GitHub.");
                 throw;
             }
         }
     }
 
-    private static void DownloadAsset(Uri source, long size, Stream destination, CancellationToken cancellation)
+    internal sealed class NetworkFailure : IOException
+    {
+        internal readonly bool Transient;
+        internal NetworkFailure(string message, bool transient) : base(message) { Transient = transient; }
+    }
+
+    internal static void TransferWithRetry(Stream output, CancellationToken cancellation, Action transfer)
+    {
+        try { transfer(); }
+        catch (NetworkFailure error)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!error.Transient) throw;
+            if (cancellation.WaitHandle.WaitOne(1000)) cancellation.ThrowIfCancellationRequested();
+            output.SetLength(0);
+            output.Position = 0;
+            transfer();
+        }
+    }
+
+    private static NetworkFailure DescribeNetworkFailure(WebException error)
+    {
+        using (var response = error.Response as HttpWebResponse)
+        {
+            if (response != null)
+            {
+                int status = (int)response.StatusCode;
+                bool temporary = status == 408 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+                return new NetworkFailure("Сервер загрузки GitHub вернул HTTP " + status + ".", temporary);
+            }
+        }
+        switch (error.Status)
+        {
+            case WebExceptionStatus.NameResolutionFailure:
+            case WebExceptionStatus.ProxyNameResolutionFailure:
+                return new NetworkFailure("Не удалось определить адрес сервера загрузки. Проверьте DNS и подключение.", true);
+            case WebExceptionStatus.Timeout:
+                return new NetworkFailure("Сервер загрузки GitHub не ответил вовремя.", true);
+            case WebExceptionStatus.ConnectFailure:
+            case WebExceptionStatus.ConnectionClosed:
+            case WebExceptionStatus.ReceiveFailure:
+            case WebExceptionStatus.SendFailure:
+            case WebExceptionStatus.KeepAliveFailure:
+                return new NetworkFailure("Не удалось завершить соединение с сервером загрузки GitHub.", true);
+            default:
+                return new NetworkFailure("Не удалось скачать обновление с GitHub (" + error.Status + ").", false);
+        }
+    }
+
+    private static void DownloadAsset(Uri source, long size, Stream destination, CancellationToken cancellation, Action<long> reportBytes)
     {
         // Standalone builds using the framework compiler can inherit pre-4.7 TLS defaults.
         SecurityProtocolType originalProtocols = ServicePointManager.SecurityProtocol;
         if (originalProtocols != SecurityProtocolType.SystemDefault)
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-        try { FollowReleaseRedirects(source, size, destination, cancellation); }
+        try { FollowReleaseRedirects(source, size, destination, cancellation, reportBytes); }
+        catch (WebException error) { throw DescribeNetworkFailure(error); }
         finally
         {
             if (originalProtocols != SecurityProtocolType.SystemDefault)
@@ -85,7 +137,7 @@ internal static class ZapretUpdateDownload
         }
     }
 
-    private static void FollowReleaseRedirects(Uri source, long size, Stream destination, CancellationToken cancellation)
+    private static void FollowReleaseRedirects(Uri source, long size, Stream destination, CancellationToken cancellation, Action<long> reportBytes)
     {
         Uri address = source;
         for (int redirect = 0; redirect <= MaximumRedirects; redirect++)
@@ -98,6 +150,7 @@ internal static class ZapretUpdateDownload
             request.ReadWriteTimeout = 20000;
             request.UserAgent = "ZapretManager/Update";
             request.Accept = "application/octet-stream";
+            request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
             using (cancellation.Register(request.Abort))
             using (var response = (HttpWebResponse)request.GetResponse())
             {
@@ -118,7 +171,7 @@ internal static class ZapretUpdateDownload
                 if (response.ContentLength >= 0 && response.ContentLength != size)
                     throw new InvalidDataException("Размер файла обновления отличается от данных в релизе.");
                 using (Stream input = response.GetResponseStream())
-                    CopyExact(input, destination, size, cancellation);
+                    CopyExact(input, destination, size, cancellation, reportBytes);
                 return;
             }
         }
@@ -141,22 +194,25 @@ internal static class ZapretUpdateDownload
         }
     }
 
-    private static void CopyExact(Stream input, Stream output, long size, CancellationToken cancellation)
+    private static void CopyExact(Stream input, Stream output, long size, CancellationToken cancellation, Action<long> reportBytes)
     {
         byte[] buffer = new byte[StreamBufferSize];
         long copied = 0;
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
-            int count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, size - copied + 1));
+            int count;
+            try { count = input.Read(buffer, 0, (int)Math.Min(buffer.Length, size - copied + 1)); }
+            catch (IOException) { throw new NetworkFailure("Соединение с GitHub прервалось при чтении файла обновления.", true); }
             if (count == 0) break;
             copied += count;
             if (copied > size)
                 throw new InvalidDataException("Размер файла обновления отличается от данных в релизе.");
             output.Write(buffer, 0, count);
+            reportBytes(copied);
         }
         if (copied != size)
-            throw new InvalidDataException("Файл обновления загружен не полностью.");
+            throw new NetworkFailure("Файл обновления загружен не полностью.", true);
     }
 
     internal static void Validate(string path, string version, string sha256, long size)

@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '2.1.0',
+    [version]$AppVersion = '2.1.1',
     [object]$AdminSession,
     [object]$UpdateController,
     [switch]$SkipAutomaticManagerUpdate
@@ -89,6 +89,7 @@ $script:appUpdate = $null
 $script:appUpdateRun = $null
 $script:appUpdateInstallTask = $null
 $script:startupAppInstallPending = $false
+$script:manualAppInstallPending = $false
 $script:startupComponentCheckPending = $false
 $script:pendingComponentUpdates = @{}
 $script:autoUpdateControls = @{
@@ -999,10 +1000,14 @@ function Update-AppUpdateControls {
     $installing = $null -ne $script:appUpdateInstallTask
     $checking = $null -ne $script:appUpdateRun
     $canInstall = $null -ne $UpdateController -and $null -ne $script:appUpdate
-    $script:controls.CheckAppUpdateButton.IsEnabled = -not ($checking -or $installing)
+    $componentAction = (Get-PropertyValue $script:run 'Action') -in @(
+        'CheckUpdates', 'InstallZapret', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy')
+    $script:controls.CheckAppUpdateButton.IsEnabled = -not ($checking -or $installing -or $script:manualAppInstallPending)
     $script:controls.InstallAppUpdateButton.Visibility = if ($canInstall) { 'Visible' } else { 'Collapsed' }
     $script:controls.InstallAppUpdateButton.IsEnabled = $canInstall -and
-        $null -eq $script:run -and -not ($checking -or $installing)
+        ($null -eq $script:run -or $componentAction) -and -not ($checking -or $installing -or $script:manualAppInstallPending)
+    $script:controls.InstallAppUpdateButton.Content = if ($script:manualAppInstallPending) { 'В очереди' }
+        elseif ($componentAction) { 'Обновить после компонентов' } else { 'Обновить и перезапустить' }
     foreach ($control in $script:autoUpdateControls.Values) {
         $control.IsEnabled = $null -ne $UpdateController -and -not $installing
     }
@@ -1072,16 +1077,23 @@ function Show-AppUpdate {
     Update-AppUpdateControls
 }
 
+function Request-AppUpdateInstall {
+    if (-not $script:controls.InstallAppUpdateButton.IsEnabled) { return }
+    $script:manualAppInstallPending = $true
+    $script:controls.AppUpdateStatus.Text = 'Менеджер обновится и перезапустится после завершения обновлений компонентов.'
+    Update-AppUpdateControls
+    Invoke-PendingAutomaticUpdates
+}
+
 function Start-AppUpdateInstall {
     if ($null -eq $UpdateController -or $null -eq $script:appUpdate -or $null -ne $script:run -or
         $null -ne $script:appUpdateRun -or $null -ne $script:appUpdateInstallTask) { return }
 
-    $script:startupAppInstallPending = $false
     $release = $script:appUpdate
     try {
         $script:appUpdateInstallTask = $UpdateController.Prepare(
             [string]$release.Version, [string]$release.Sha256, [long]$release.Size)
-        $message = "Загружаю и проверяю Zapret Manager $($release.Version). Приложение перезапустится после проверки."
+        $message = "Загружаю Zapret Manager $($release.Version). Приложение перезапустится после проверки."
         $script:controls.AppUpdateStatus.Text = $message
         Set-UiStatus $message
     } catch {
@@ -1094,7 +1106,18 @@ function Start-AppUpdateInstall {
 
 function Receive-AppUpdateInstall {
     $task = $script:appUpdateInstallTask
-    if ($null -eq $task -or -not $task.IsCompleted -or $null -ne $script:run) { return }
+    if ($null -eq $task -or $null -ne $script:run) { return }
+    if (-not $task.IsCompleted) {
+        $downloaded = Get-PropertyValue $UpdateController 'DownloadedBytes'
+        $total = [long](Get-PropertyValue $script:appUpdate 'Size')
+        if ($null -ne $downloaded -and $total -gt 0) {
+            $bytes = [Math]::Min($total, [Math]::Max([long]0, [long]$downloaded))
+            $message = if ($bytes -eq $total) { "Проверяю загруженный файл Zapret Manager $($script:appUpdate.Version)…" }
+                else { 'Скачано {0:0.#} из {1:0.#} МБ' -f ($bytes / 1MB), ($total / 1MB) }
+            if ($script:controls.AppUpdateStatus.Text -cne $message) { $script:controls.AppUpdateStatus.Text = $message }
+        }
+        return
+    }
 
     $prepared = $null
     $applying = $false
@@ -1140,13 +1163,6 @@ function Invoke-PendingAutomaticUpdates {
     if ($null -eq $UpdateController -or $null -ne $script:run -or
         $null -ne $script:appUpdateRun -or $null -ne $script:appUpdateInstallTask) { return }
 
-    if ($script:startupAppInstallPending) {
-        $script:startupAppInstallPending = $false
-        if ($script:autoUpdateControls.Manager.IsChecked -eq $true) {
-            Start-AppUpdateInstall
-            if ($null -ne $script:appUpdateInstallTask) { return }
-        }
-    }
     if ($script:startupComponentCheckPending) {
         $script:startupComponentCheckPending = $false
         if ((Test-AutomaticComponentUpdate 'Zapret') -or (Test-AutomaticComponentUpdate 'TgWsProxy')) {
@@ -1162,6 +1178,13 @@ function Invoke-PendingAutomaticUpdates {
             Start-ManagerAction -Action ('AutoUpdate' + $product) -Tag $tag
             return
         }
+    }
+    # Applying the manager update closes this process, including its in-memory component queue.
+    if ($script:manualAppInstallPending -or $script:startupAppInstallPending) {
+        $install = $script:manualAppInstallPending -or $script:autoUpdateControls.Manager.IsChecked -eq $true
+        $script:manualAppInstallPending = $false
+        $script:startupAppInstallPending = $false
+        if ($install) { Start-AppUpdateInstall }
     }
 }
 
@@ -1843,7 +1866,7 @@ $script:controls.StopBothButton.Add_Click({
 })
 $script:controls.CheckUpdatesButton.Add_Click({ Start-ManagerAction -Action CheckUpdates })
 $script:controls.CheckAppUpdateButton.Add_Click({ Start-ManagerAction -Action CheckAppUpdate })
-$script:controls.InstallAppUpdateButton.Add_Click({ Start-AppUpdateInstall })
+$script:controls.InstallAppUpdateButton.Add_Click({ Request-AppUpdateInstall })
 $script:controls.AutoInstallAppUpdate.Add_Click({ Set-AutomaticUpdatePreference -Product Manager })
 $script:controls.AutoInstallZapretUpdate.Add_Click({ Set-AutomaticUpdatePreference -Product Zapret })
 $script:controls.AutoInstallTgUpdate.Add_Click({ Set-AutomaticUpdatePreference -Product TgWsProxy })

@@ -16,6 +16,9 @@ public sealed class ZapretUpdateController : IDisposable
     private Task<object> preparation;
     private PreparedUpdate ready;
     private bool closed;
+    private long downloadedBytes;
+
+    public long DownloadedBytes { get { return Interlocked.Read(ref downloadedBytes); } }
 
     private sealed class PreparedUpdate
     {
@@ -79,6 +82,7 @@ public sealed class ZapretUpdateController : IDisposable
             if (ready != null || (preparation != null && !preparation.IsCompleted))
                 throw new InvalidOperationException("Обновление уже готовится.");
             CancellationToken token = cancellation.Token;
+            Interlocked.Exchange(ref downloadedBytes, 0);
             preparation = Task.Run(() => PrepareFiles(version, hash, size, token));
             return preparation;
         }
@@ -92,7 +96,10 @@ public sealed class ZapretUpdateController : IDisposable
         try
         {
             token.ThrowIfCancellationRequested();
-            ZapretUpdateDownload.Download(version, hash, size, Path.Combine(stage, ZapretUpdateApply.CandidateName), token);
+            var drive = new DriveInfo(Path.GetPathRoot(stage));
+            EnsureSpace(drive.Name, drive.AvailableFreeSpace, size + new FileInfo(targetPath).Length);
+            ZapretUpdateDownload.Download(version, hash, size, Path.Combine(stage, ZapretUpdateApply.CandidateName), token,
+                count => Interlocked.Exchange(ref downloadedBytes, count));
             token.ThrowIfCancellationRequested();
             File.Copy(targetPath, Path.Combine(stage, ZapretUpdateApply.HelperName));
             lock (sync)
@@ -108,6 +115,14 @@ public sealed class ZapretUpdateController : IDisposable
             CleanupFiles(stage);
             throw;
         }
+    }
+
+    internal static void EnsureSpace(string drive, long available, long required)
+    {
+        if (available < required)
+            throw new IOException(String.Format(CultureInfo.CurrentCulture,
+                "На диске {0} недостаточно места для обновления. Требуется {1} МиБ, свободно {2} МиБ.",
+                drive, (required + 1048575L) / 1048576L, available / 1048576L));
     }
 
     public void Apply(object prepared)

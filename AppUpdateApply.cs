@@ -101,7 +101,7 @@ internal static class ZapretUpdateApply
         {
             VerifyPlainFile(candidate);
             ZapretUpdateDownload.Validate(candidate, version, digest, size);
-            File.Replace(candidate, target, backup, false);
+            ReplaceWhenAvailable(candidate, target, backup);
             VerifyPlainFile(backup);
             if (!String.Equals(HashFile(backup), originalHash, StringComparison.Ordinal))
                 throw new IOException("Содержимое резервной копии не совпало с прежним EXE.");
@@ -131,6 +131,27 @@ internal static class ZapretUpdateApply
         catch (Exception restartError)
         {
             throw new IOException("Обновление установлено. Не удалось снова открыть приложение. Запустите EXE вручную.", restartError);
+        }
+    }
+
+    private static void ReplaceWhenAvailable(string candidate, string target, string backup)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                File.Replace(candidate, target, backup, false);
+                return;
+            }
+            catch (IOException error)
+            {
+                int code = error.HResult & 0xffff;
+                if ((code != 32 && code != 33) || PathEntryExists(backup)) throw;
+                if (clock.Elapsed.TotalSeconds >= 5)
+                    throw new IOException("Windows удерживает файл обновления. Закройте другие экземпляры Zapret Manager и повторите попытку.", error);
+                Thread.Sleep(200);
+            }
         }
     }
 
