@@ -176,6 +176,7 @@ try {
             '/resource:"{0}",ZapretManager.Offline.{1}' -f $asset.Path, $asset.Product
         }
         ('"{0}"' -f (Join-Path $PSScriptRoot 'Launcher.cs'))
+        ('"{0}"' -f (Join-Path $PSScriptRoot 'DesktopLaunch.cs'))
         ('"{0}"' -f (Join-Path $PSScriptRoot 'AdminSession.cs'))
         ('"{0}"' -f (Join-Path $PSScriptRoot 'AppUpdateController.cs'))
         ('"{0}"' -f (Join-Path $PSScriptRoot 'AppUpdateDownload.cs'))

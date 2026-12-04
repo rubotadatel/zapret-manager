@@ -23,7 +23,7 @@ foreach ($node in $ast.EndBlock.Statements) {
 }
 
 $script:autoUpdateControls = @{ Manager=$controls.AutoInstallAppUpdate; Zapret=$controls.AutoInstallZapretUpdate; TgWsProxy=$controls.AutoInstallTgUpdate }
-$AdminSession = [object]::new()
+$AdminSession = [pscustomobject]@{ IsConnected=$true }
 $SkipAutomaticManagerUpdate = $false
 $script:appUpdateRun = $script:appUpdateInstallTask = $script:run = $null
 $script:startupComponentCheckPending = $script:manualAppInstallPending = $script:startupAppInstallPending = $false

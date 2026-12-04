@@ -1430,7 +1430,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Почему Windows запрашивает разрешение администратора?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Для переключения службы Zapret, подключения встроенного VPN и смены DNS нужен административный помощник. Менеджер запрашивает разрешение при запуске. Если вы его пропустили, закройте приложение, откройте его снова и подтвердите запрос Windows."
+                                    <TextBlock Text="Для переключения службы Zapret, подключения встроенного VPN и смены DNS нужен административный помощник. Менеджер запрашивает его при запуске. Надпись «Помощник подключён» внизу окна означает, что системные действия доступны. Если разрешение не получено, там же появится причина и кнопка «Запросить права»."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как вернуть автоматический DNS?" Style="{StaticResource FaqQuestion}">
@@ -1443,14 +1443,31 @@
                 </ScrollViewer>
             </Grid>
 
-            <Grid Grid.Row="3" Margin="2,10,2,0" MinHeight="20">
+            <Grid Grid.Row="3" Margin="2,10,2,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="StatusText" Text="Читаю состояние компонентов…" Foreground="#526580"
+                <Border x:Name="AdminAccessPanel" Grid.ColumnSpan="3" Margin="0,0,0,7" Padding="10,6"
+                        Background="#EAF0F8" CornerRadius="6" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button x:Name="RequestAdminAccessButton" DockPanel.Dock="Right" Content="Запросить права"
+                                Style="{StaticResource ActionButton}" Padding="10,4" MinHeight="28" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="AdminAccessMessage" Foreground="#354B65" TextWrapping="Wrap" Margin="0,0,12,0"
+                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                </Border>
+                <TextBlock x:Name="StatusText" Grid.Row="1" MinHeight="20" Text="Читаю состояние компонентов…" Foreground="#526580"
                            TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-                <ProgressBar x:Name="BusyProgress" Grid.Column="1" IsIndeterminate="True" Visibility="Collapsed"
+                <TextBlock x:Name="AdminAccessReady" Grid.Row="1" Grid.Column="1" Visibility="Collapsed"
+                           Text="Помощник подключён" ToolTip="Права для системных действий получены."
+                           FontSize="11" Foreground="#417158" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <ProgressBar x:Name="BusyProgress" Grid.Row="1" Grid.Column="2" IsIndeterminate="True" Visibility="Collapsed"
                              Width="118" Height="4" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#235AC8"/>
             </Grid>
         </Grid>

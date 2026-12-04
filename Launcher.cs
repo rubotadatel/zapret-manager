@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("2.1.1.0")]
-[assembly: AssemblyFileVersion("2.1.1.0")]
+[assembly: AssemblyVersion("2.1.2.0")]
+[assembly: AssemblyFileVersion("2.1.2.0")]
 
 internal static partial class Launcher
 {
@@ -66,6 +66,8 @@ internal static partial class Launcher
     [STAThread]
     private static int Main(string[] arguments)
     {
+        bool fromDesktop = arguments.Length != 0 && arguments[0] == ZapretDesktopLaunch.Marker;
+        if (fromDesktop) arguments = arguments.Skip(1).ToArray();
         bool restarted = arguments.Length == 2 && arguments[0] == "--after-update" &&
             System.Text.RegularExpressions.Regex.IsMatch(arguments[1], @"\A[0-9a-f]{32}\z");
         bool applyUpdate = arguments.Length == 7 && arguments[0] == "--apply-update";
@@ -75,10 +77,14 @@ internal static partial class Launcher
             bool worker = arguments.Length >= 2 && arguments[0] == "--worker";
             bool adminSession = arguments.Length == 5 && arguments[0] == "--admin-session";
             bool validate = arguments.Length == 1 && arguments[0] == "--validate";
-            if (!interactive && !worker && !adminSession && !validate && !applyUpdate)
+            if ((fromDesktop && !interactive) || (!interactive && !worker && !adminSession && !validate && !applyUpdate))
                 return 2;
             if ((interactive || validate || applyUpdate) && IsAdministrator())
-                throw new InvalidOperationException("Запустите Zapret Manager обычным способом и подтвердите запрос при запуске.");
+            {
+                if (!interactive) throw new InvalidOperationException("Для проверки и обновления нужен обычный запуск Zapret Manager.");
+                ZapretDesktopLaunch.OpenFromElevatedStart(fromDesktop, restarted ? arguments[1] : null);
+                return 0;
+            }
             if (applyUpdate)
                 return ZapretUpdateApply.Run(AppPath, arguments);
             if (restarted)
@@ -120,7 +126,7 @@ internal static partial class Launcher
             string root = GetAppCache(archive, bundle);
             Environment.SetEnvironmentVariable("ZAPRET_MANAGER_EXE", AppPath);
             using (var updates = interactive ? new ZapretUpdateController(AppPath, AppAssembly.GetName().Version) : null)
-            using (var session = interactive ? ZapretAdminSession.TryStart(AppPath) : null)
+            using (var session = interactive ? new ZapretAdminSession(AppPath) : null)
                 RunWindow(root, validate, session, updates, restarted);
             return 0;
         }

@@ -7,6 +7,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -17,19 +18,60 @@ using Microsoft.Win32.SafeHandles;
 
 public sealed class ZapretAdminSession : IDisposable
 {
+    private readonly string executable;
+    private readonly Func<ProcessStartInfo, Process> launch;
+    private readonly object sync = new object();
     private NamedPipeClientStream connection;
+    private Process helper;
+    private Task<bool> request;
+    private bool closed;
+    private string status = "Для управления службами и сетью подтвердите запрос Windows.";
 
-    private ZapretAdminSession(NamedPipeClientStream connection)
+    internal ZapretAdminSession(string executable) : this(executable, Process.Start) { }
+
+    internal ZapretAdminSession(string executable, Func<ProcessStartInfo, Process> launch)
     {
-        this.connection = connection;
+        this.executable = executable;
+        this.launch = launch;
     }
 
-    internal static ZapretAdminSession TryStart(string executable)
+    public string StatusMessage { get { lock (sync) { return status; } } }
+
+    public bool IsConnected
+    {
+        get
+        {
+            lock (sync)
+            {
+                int exitCode;
+                if (connection != null && TryGetExitCode(helper, out exitCode))
+                    Disconnect("Административный помощник завершил работу. Запросите доступ ещё раз.");
+                return connection != null;
+            }
+        }
+    }
+
+    public Task<bool> RequestAccessAsync()
+    {
+        lock (sync)
+        {
+            if (closed) return Task.FromResult(false);
+            if (IsConnected) return Task.FromResult(true);
+            if (request != null && !request.IsCompleted) return request;
+            status = "Ожидаем разрешения Windows на запуск помощника…";
+            request = Task.Run((Func<bool>)Connect);
+            return request;
+        }
+    }
+
+    private bool Connect()
     {
         string pipeId = Guid.NewGuid().ToString("N");
         NamedPipeClientStream pipe = null;
+        Process process = null;
         try
         {
+            lock (sync) { if (closed) return false; }
             using (Process current = Process.GetCurrentProcess())
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
             {
@@ -43,34 +85,98 @@ public sealed class ZapretAdminSession : IDisposable
                     Verb = "runas",
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
-                using (Process helper = Process.Start(options))
-                {
-                    if (helper == null) return null;
-                    pipe = new NamedPipeClientStream(".", ZapretAdminWire.PipePrefix + pipeId,
-                        PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, PipeOptions.None,
-                        TokenImpersonationLevel.Identification, HandleInheritability.None);
-                    pipe.Connect(9000);
-                    uint serverPid;
-                    if (!ZapretAdminWire.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out serverPid) ||
-                        serverPid != (uint)helper.Id)
-                        return null;
-                    pipe.WriteByte(ZapretAdminWire.ProtocolVersion);
-                    pipe.Flush();
-                    var handshake = Task.Run(() => pipe.ReadByte());
-                    if (!handshake.Wait(2000) || handshake.Result != ZapretAdminWire.ProtocolVersion) return null;
-                    var session = new ZapretAdminSession(pipe);
-                    pipe = null;
-                    return session;
-                }
+                process = launch(options);
+            }
+            if (process == null) return Fail("Windows не запустила административный помощник. Запросите доступ ещё раз.");
+            pipe = new NamedPipeClientStream(".", ZapretAdminWire.PipePrefix + pipeId,
+                PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, PipeOptions.Asynchronous,
+                TokenImpersonationLevel.Identification, HandleInheritability.None);
+            // Watch the child as well as the pipe. A rejected identity exits before creating a pipe.
+            var elapsed = Stopwatch.StartNew();
+            while (!pipe.IsConnected)
+            {
+                lock (sync) { if (closed) return false; }
+                int exitCode;
+                if (TryGetExitCode(process, out exitCode)) return Fail(DescribeExit(exitCode));
+                try { pipe.Connect(250); }
+                catch (TimeoutException) { if (elapsed.ElapsedMilliseconds >= ZapretAdminWire.ConnectTimeoutMs) throw; }
+            }
+            uint serverPid;
+            if (!ZapretAdminWire.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out serverPid) || serverPid != (uint)process.Id)
+                return Fail("Не удалось подтвердить, какой процесс запустила Windows. Запросите доступ ещё раз.");
+            pipe.WriteByte(ZapretAdminWire.ProtocolVersion);
+            pipe.Flush();
+            byte[] answer = new byte[1];
+            var handshake = pipe.ReadAsync(answer, 0, answer.Length);
+            if (!handshake.Wait(5000)) throw new TimeoutException();
+            if (handshake.Result != 1 || answer[0] != ZapretAdminWire.ProtocolVersion)
+                return Fail("Административный помощник не подтвердил подключение. Запросите доступ ещё раз.");
+            lock (sync)
+            {
+                if (closed) return false;
+                connection = pipe;
+                helper = process;
+                pipe = null;
+                process = null;
+                status = "Windows предоставила права административному помощнику.";
+                return true;
             }
         }
-        catch (Win32Exception) { return null; }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
-        catch (TimeoutException) { return null; }
-        catch (InvalidOperationException) { return null; }
-        catch (AggregateException) { return null; }
-        finally { if (pipe != null) pipe.Dispose(); }
+        catch (Win32Exception error) { return Fail(DescribeWindowsError(error)); }
+        catch (UnauthorizedAccessException) { return Fail("Windows отказала в доступе к административному помощнику. Проверьте разрешения своей учётной записи."); }
+        catch (SecurityException) { return Fail("Политика безопасности Windows ограничила запуск административного помощника."); }
+        catch (TimeoutException) { return Fail("Windows не успела подключить административный помощник. Запросите доступ ещё раз."); }
+        catch (IOException error) { return Fail("Подключение к административному помощнику прервано. " + error.Message); }
+        catch (InvalidOperationException error) { return Fail("Не удалось открыть сеанс административного помощника. " + error.Message); }
+        catch (AggregateException error) { return Fail("Не удалось подключиться к административному помощнику. " + error.GetBaseException().Message); }
+        finally
+        {
+            if (pipe != null) pipe.Dispose();
+            if (process != null) process.Dispose();
+        }
+    }
+
+    private static string DescribeWindowsError(Win32Exception error)
+    {
+        switch (error.NativeErrorCode)
+        {
+            case 1223: return "Запрос прав администратора отменён Windows (код 1223). Его можно повторить.";
+            case 1260: return "Политика Windows запрещает запуск административного помощника (код 1260). Обратитесь к администратору компьютера.";
+            case 5: return "Windows отказала в доступе (код 5). Проверьте разрешения учётной записи у администратора компьютера.";
+            default: return String.Format(CultureInfo.CurrentCulture, "Windows не смогла запустить или подключить помощник (код {0}). {1}", error.NativeErrorCode, error.Message);
+        }
+    }
+
+    private static bool TryGetExitCode(Process process, out int exitCode)
+    {
+        exitCode = 0;
+        try
+        {
+            if (!process.HasExited) return false;
+            exitCode = process.ExitCode;
+            return true;
+        }
+        catch (Win32Exception error)
+        {
+            // A restricted process handle can still own an authenticated, working pipe.
+            if (error.NativeErrorCode != 5) throw;
+            return false;
+        }
+    }
+
+    private static string DescribeExit(int code)
+    {
+        if (code == ZapretAdminWire.OtherAccount)
+            return "Для этого сеанса нужны права администратора той же учётной записи Windows. Помощник был запущен под другой учётной записью.";
+        if (code == ZapretAdminWire.NotElevated)
+            return "Windows запустила помощник без прав администратора. Запросите доступ из учётной записи с правами администратора.";
+        return String.Format(CultureInfo.CurrentCulture, "Административный помощник завершился до подключения (код {0}). Запросите доступ ещё раз.", code);
+    }
+
+    private bool Fail(string message)
+    {
+        lock (sync) { if (!closed) status = message; }
+        return false;
     }
 
     public Task<int> Begin(string action, string runId, string profile, string tag, int interfaceIndex,
@@ -90,8 +196,12 @@ public sealed class ZapretAdminSession : IDisposable
 
     private Task<int> Send(string[] fields)
     {
-        var pipe = connection;
-        if (pipe == null) throw new InvalidOperationException("Administrative session has ended.");
+        NamedPipeClientStream pipe;
+        lock (sync)
+        {
+            pipe = connection;
+            if (pipe == null) throw new InvalidOperationException(status);
+        }
         // The dashboard sends only one administrative action at a time.
         return Task.Run(() =>
         {
@@ -104,15 +214,34 @@ public sealed class ZapretAdminSession : IDisposable
                     return reader.ReadInt32();
                 }
             }
-            catch (IOException) { Dispose(); return 1; }
+            catch (IOException)
+            {
+                lock (sync)
+                {
+                    if (connection == pipe) Disconnect("Соединение с административным помощником прервано. Запросите доступ ещё раз.");
+                }
+                return 1;
+            }
             catch (ObjectDisposedException) { return 1; }
         });
     }
 
+    private void Disconnect(string message)
+    {
+        if (connection != null) connection.Dispose();
+        if (helper != null) helper.Dispose();
+        connection = null;
+        helper = null;
+        status = message;
+    }
+
     public void Dispose()
     {
-        var pipe = Interlocked.Exchange(ref connection, null);
-        if (pipe != null) pipe.Dispose();
+        lock (sync)
+        {
+            closed = true;
+            Disconnect("Сеанс административного помощника завершён.");
+        }
     }
 }
 
@@ -120,6 +249,9 @@ internal static class ZapretAdminWire
 {
     internal const string PipePrefix = "ZapretManager.Admin.";
     internal const byte ProtocolVersion = 2;
+    internal const int ConnectTimeoutMs = 20000;
+    internal const int OtherAccount = 20;
+    internal const int NotElevated = 21;
     internal static readonly UTF8Encoding Encoding = new UTF8Encoding(false, true);
     private const int FieldCount = 9;
     private const int MaximumFieldBytes = 1024;
@@ -182,14 +314,15 @@ internal static partial class Launcher
     {
         int parentPid;
         long startTicks;
-        if (!IsAdministrator() || !Regex.IsMatch(parameters[1], @"\A[0-9a-f]{32}\z") ||
+        if (!IsAdministrator()) return ZapretAdminWire.NotElevated;
+        if (!Regex.IsMatch(parameters[1], @"\A[0-9a-f]{32}\z") ||
             !Int32.TryParse(parameters[2], NumberStyles.None, CultureInfo.InvariantCulture, out parentPid) ||
             !Int64.TryParse(parameters[3], NumberStyles.None, CultureInfo.InvariantCulture, out startTicks))
             return 2;
 
         var expectedUser = new SecurityIdentifier(parameters[4]);
         using (WindowsIdentity elevatedIdentity = WindowsIdentity.GetCurrent())
-            if (!expectedUser.Equals(elevatedIdentity.User)) return 2;
+            if (!expectedUser.Equals(elevatedIdentity.User)) return ZapretAdminWire.OtherAccount;
 
         using (Process parent = Process.GetProcessById(parentPid))
         {
@@ -214,7 +347,7 @@ internal static partial class Launcher
                 {
                     var elapsed = Stopwatch.StartNew();
                     while (!waiting.WaitOne(200))
-                        if (parent.HasExited || elapsed.ElapsedMilliseconds >= 9000) return 1;
+                        if (parent.HasExited || elapsed.ElapsedMilliseconds >= ZapretAdminWire.ConnectTimeoutMs) return 1;
                     pipe.EndWaitForConnection(pending);
                 }
 

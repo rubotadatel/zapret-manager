@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '2.1.1',
+    [version]$AppVersion = '2.1.2',
     [object]$AdminSession,
     [object]$UpdateController,
     [switch]$SkipAutomaticManagerUpdate
@@ -50,7 +50,7 @@ foreach ($name in @(
     'InstallZapretButton', 'RemoveZapretButton', 'InstallTgButton', 'RemoveTgButton', 'ZapretReleaseButton', 'TgReleaseButton',
     'DnsAdapterPicker', 'DnsCurrentText', 'DnsGoogle', 'DnsCloudflare', 'DnsYandex', 'DnsAutomatic',
     'DnsGoogleAddresses', 'DnsCloudflareAddresses', 'DnsYandexAddresses', 'ApplyDnsButton', 'RefreshDnsButton',
-    'StatusText', 'BusyProgress'
+    'StatusText', 'BusyProgress', 'AdminAccessPanel', 'AdminAccessMessage', 'RequestAdminAccessButton', 'AdminAccessReady'
 )) {
     $control = $script:window.FindName($name)
     if ($null -eq $control) { throw "The main window is missing $name." }
@@ -98,6 +98,8 @@ $script:autoUpdateControls = @{
     TgWsProxy = $script:controls.AutoInstallTgUpdate
 }
 $script:startupAppUpdateChecked = $false
+$script:adminAccessTask = $null
+$script:adminAccessError = ''
 $script:currentAppVersion = $AppVersion.ToString(3)
 $script:controls.AppVersionText.Text = "Текущая версия $script:currentAppVersion"
 $script:controls.VersionText.Text = "Zapret Manager $script:currentAppVersion"
@@ -174,6 +176,37 @@ function Set-UiStatus {
 
     $script:controls.StatusText.Text = $Text
     $script:controls.StatusText.Foreground = if ($Failure) { '#A32439' } else { '#526580' }
+}
+
+function Update-AdminAccess {
+    if ($null -eq $AdminSession) { return }
+    if ($null -ne $script:adminAccessTask -and $script:adminAccessTask.IsCompleted) {
+        try { $null = $script:adminAccessTask.GetAwaiter().GetResult() }
+        catch { $script:adminAccessError = $_.Exception.GetBaseException().Message }
+        finally { $script:adminAccessTask = $null }
+    }
+
+    $connected = $AdminSession.IsConnected
+    $script:controls.AdminAccessReady.Visibility = if ($connected) { 'Visible' } else { 'Collapsed' }
+    $script:controls.AdminAccessPanel.Visibility = if ($connected) { 'Collapsed' } else { 'Visible' }
+    if ($connected) { return }
+
+    $pending = $null -ne $script:adminAccessTask
+    $message = if ($pending) { 'Ожидаем разрешения Windows на запуск административного помощника…' }
+        elseif ($script:adminAccessError) { $script:adminAccessError }
+        elseif ($AdminSession.StatusMessage) { $AdminSession.StatusMessage }
+        else { 'Для управления службами, VPN и DNS нужны права администратора.' }
+    if ($script:controls.AdminAccessMessage.Text -cne $message) { $script:controls.AdminAccessMessage.Text = $message }
+    $script:controls.RequestAdminAccessButton.IsEnabled = -not $pending -and $null -eq $script:appUpdateInstallTask
+}
+
+function Request-AdminAccess {
+    if ($null -eq $AdminSession -or $AdminSession.IsConnected -or $null -ne $script:adminAccessTask -or
+        $null -ne $script:appUpdateInstallTask) { return }
+    $script:adminAccessError = ''
+    try { $script:adminAccessTask = $AdminSession.RequestAccessAsync() }
+    catch { $script:adminAccessError = $_.Exception.GetBaseException().Message }
+    Update-AdminAccess
 }
 
 function Get-VpnSafeMessage {
@@ -1142,7 +1175,7 @@ function Receive-AppUpdateInstall {
 function Test-AutomaticComponentUpdate {
     param([string]$Product)
 
-    $null -ne $UpdateController -and ($Product -ne 'Zapret' -or $null -ne $AdminSession) -and
+    $null -ne $UpdateController -and ($Product -ne 'Zapret' -or ($null -ne $AdminSession -and $AdminSession.IsConnected)) -and
         $script:autoUpdateControls[$Product].IsChecked -eq $true
 }
 
@@ -1493,8 +1526,8 @@ function Start-ManagerAction {
         if ($Action -in 'TestActive', 'TestAll', 'Autotune') { $cancelPath = Get-ZapretTestCancellationPath -ResultPath $resultPath }
         $useAdminSession = $requiresAdmin -and $portableExecutable
         $usesTextRequest = $Action -in 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings'
-        if ($useAdminSession -and $null -eq $AdminSession) {
-            throw 'Права администратора недоступны. Перезапустите приложение и подтвердите запрос Windows.'
+        if ($useAdminSession -and ($null -eq $AdminSession -or -not $AdminSession.IsConnected)) {
+            throw 'Для этого действия нажмите «Запросить права» и подтвердите запрос Windows.'
         }
         if ($Profile -and $Profile -match '["\r\n]') { throw 'Недопустимое имя профиля.' }
         if ($Tag -and $Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$') { throw 'Недопустимое имя релиза.' }
@@ -1871,6 +1904,7 @@ $script:controls.AutoInstallAppUpdate.Add_Click({ Set-AutomaticUpdatePreference 
 $script:controls.AutoInstallZapretUpdate.Add_Click({ Set-AutomaticUpdatePreference -Product Zapret })
 $script:controls.AutoInstallTgUpdate.Add_Click({ Set-AutomaticUpdatePreference -Product TgWsProxy })
 $script:controls.AppUpdateNotice.Add_Click({ Show-Page Updates })
+$script:controls.RequestAdminAccessButton.Add_Click({ Request-AdminAccess })
 $script:controls.AppReleaseButton.Add_Click({ Open-AppRelease })
 $script:controls.TestsImportStrategyButton.Add_Click({
     try {
@@ -2016,18 +2050,17 @@ Update-AppUpdateControls
 $script:window.Add_ContentRendered({
     if ($script:startupAppUpdateChecked) { return }
     $script:startupAppUpdateChecked = $true
+    Request-AdminAccess
     Start-ZapretSiteMonitorUi -Window $script:window
-    $script:startupComponentCheckPending = (Test-AutomaticComponentUpdate 'Zapret') -or
-        (Test-AutomaticComponentUpdate 'TgWsProxy')
+    $script:startupComponentCheckPending = $script:autoUpdateControls.Zapret.IsChecked -eq $true -or
+        $script:autoUpdateControls.TgWsProxy.IsChecked -eq $true
     Start-ManagerAction -Action CheckAppUpdate -AutomaticStartupCheck
-    if ($portableExecutable -and $null -eq $AdminSession) {
-        Set-UiStatus 'Для административных действий перезапустите приложение и подтвердите запрос Windows.'
-    }
 })
 
 $timer = New-Object Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(400)
 $timer.Add_Tick({
+    Update-AdminAccess
     Receive-AppUpdateCheck
     if ($script:modulesLoaded -and [datetime]::UtcNow -ge $script:nextStatusRefresh) {
         $script:nextStatusRefresh = [datetime]::UtcNow.AddSeconds(5)
@@ -2056,7 +2089,7 @@ $timer.Add_Tick({
         return
     }
     Receive-AppUpdateInstall
-    if ($script:window.IsVisible) { Invoke-PendingAutomaticUpdates }
+    if ($script:window.IsVisible -and $null -eq $script:adminAccessTask) { Invoke-PendingAutomaticUpdates }
 })
 $timer.Start()
 try {
