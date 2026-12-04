@@ -1,0 +1,352 @@
+Set-StrictMode -Version 2.0
+
+function Initialize-VpnUrlTransport {
+    if ('ZapretManager.VpnUrlTransport' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ZapretManager {
+    public static class VpnUrlTransport {
+        private const int IPv4 = 2, OwnerPidAll = 5, BufferTooSmall = 122;
+        private const int Listening = 2, Established = 5, RowSize = 24;
+        private static readonly int Loopback = BitConverter.ToInt32(IPAddress.Loopback.GetAddressBytes(), 0);
+
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetExtendedTcpTable(
+            IntPtr table, ref int size, [MarshalAs(UnmanagedType.Bool)] bool sort, int family, int tableClass, uint reserved);
+
+        private static int ReadPort(IntPtr table, int offset) {
+            return (Marshal.ReadByte(table, offset) << 8) | Marshal.ReadByte(table, offset + 1);
+        }
+
+        // Verify the actual accepted loopback TCP connection, as well as the initial listener.
+        private static int FindOwner(int port, int peerPort) {
+            int length = 0;
+            if (GetExtendedTcpTable(IntPtr.Zero, ref length, false, IPv4, OwnerPidAll, 0) != BufferTooSmall)
+                throw new IOException("Unable to verify socket ownership.");
+            for (int attempt = 0; attempt < 3 && length >= 4 && length <= 16 * 1024 * 1024; attempt++) {
+                var table = Marshal.AllocHGlobal(length);
+                int allocated = length;
+                try {
+                    uint error = GetExtendedTcpTable(table, ref length, false, IPv4, OwnerPidAll, 0);
+                    if (error == BufferTooSmall) continue;
+                    if (error != 0) break;
+                    int count = Marshal.ReadInt32(table);
+                    if (count < 0 || count > (allocated - 4) / RowSize) break;
+                    for (int row = 0; row < count; row++) {
+                        int offset = 4 + row * RowSize;
+                        int state = Marshal.ReadInt32(table, offset);
+                        if (state != (peerPort == 0 ? Listening : Established) ||
+                            Marshal.ReadInt32(table, offset + 4) != Loopback || ReadPort(table, offset + 8) != port)
+                            continue;
+                        if (peerPort != 0 &&
+                            (Marshal.ReadInt32(table, offset + 12) != Loopback || ReadPort(table, offset + 16) != peerPort))
+                            continue;
+                        return Marshal.ReadInt32(table, offset + 20);
+                    }
+                    return 0;
+                } finally {
+                    Marshal.FreeHGlobal(table);
+                }
+            }
+            throw new IOException("Unable to verify socket ownership.");
+        }
+
+        private static int Remaining(Stopwatch deadline, int budget) {
+            int remaining = budget - (int)deadline.ElapsedMilliseconds;
+            if (remaining <= 0) throw new TimeoutException();
+            return remaining;
+        }
+
+        private static void Wait(Task task, Stopwatch deadline, int budget) {
+            if (!task.Wait(Remaining(deadline, budget))) throw new TimeoutException();
+        }
+
+        private static void WaitForOwner(Process core, int port, int peerPort, Stopwatch deadline, int budget) {
+            while (true) {
+                if (core.HasExited) throw new IOException("The VPN core stopped.");
+                int owner = FindOwner(port, peerPort);
+                if (owner == core.Id) return;
+                if (owner != 0) throw new IOException("The loopback connection belongs to another process.");
+                Thread.Sleep(Math.Min(20, Remaining(deadline, budget)));
+            }
+        }
+
+        private static void Write(Stream stream, byte[] bytes, Stopwatch deadline, int budget) {
+            Wait(stream.WriteAsync(bytes, 0, bytes.Length), deadline, budget);
+        }
+
+        private static byte[] ReadExactly(Stream stream, int length, Stopwatch deadline, int budget) {
+            byte[] bytes = new byte[length];
+            int offset = 0;
+            while (offset < bytes.Length) {
+                Task<int> next = stream.ReadAsync(bytes, offset, bytes.Length - offset);
+                Wait(next, deadline, budget);
+                int count = next.Result;
+                if (count == 0) throw new EndOfStreamException();
+                offset += count;
+            }
+            return bytes;
+        }
+
+        private static void AuthenticateProxy(Stream stream, string user, string password, Stopwatch deadline, int budget) {
+            Write(stream, new byte[] { 5, 1, 2 }, deadline, budget);
+            byte[] method = ReadExactly(stream, 2, deadline, budget);
+            if (method[0] != 5 || method[1] != 2) throw new IOException("The SOCKS proxy did not require authentication.");
+            byte[] name = Encoding.ASCII.GetBytes(user), secret = Encoding.ASCII.GetBytes(password);
+            byte[] login = new byte[3 + name.Length + secret.Length];
+            login[0] = 1;
+            login[1] = (byte)name.Length;
+            Buffer.BlockCopy(name, 0, login, 2, name.Length);
+            login[2 + name.Length] = (byte)secret.Length;
+            Buffer.BlockCopy(secret, 0, login, 3 + name.Length, secret.Length);
+            try {
+                Write(stream, login, deadline, budget);
+                byte[] accepted = ReadExactly(stream, 2, deadline, budget);
+                if (accepted[0] != 1 || accepted[1] != 0) throw new IOException("SOCKS authentication failed.");
+            } finally {
+                Array.Clear(secret, 0, secret.Length);
+                Array.Clear(login, 0, login.Length);
+            }
+        }
+
+        private static void ConnectProxy(Stream stream, Uri target, Stopwatch deadline, int budget) {
+            byte[] host = Encoding.ASCII.GetBytes(target.IdnHost);
+            byte[] request = new byte[7 + host.Length];
+            request[0] = 5;
+            request[1] = 1;
+            request[3] = 3;
+            request[4] = (byte)host.Length; // SOCKS ATYP domain requests remote DNS.
+            Buffer.BlockCopy(host, 0, request, 5, host.Length);
+            request[5 + host.Length] = (byte)(target.Port >> 8);
+            request[6 + host.Length] = (byte)target.Port;
+            Write(stream, request, deadline, budget);
+            byte[] reply = ReadExactly(stream, 4, deadline, budget);
+            if (reply[0] != 5 || reply[1] != 0 || reply[2] != 0) throw new IOException("The SOCKS proxy could not connect.");
+            int addressLength;
+            switch (reply[3]) {
+                case 1: addressLength = 4; break;
+                case 3: addressLength = ReadExactly(stream, 1, deadline, budget)[0]; break;
+                case 4: addressLength = 16; break;
+                default: throw new IOException("The SOCKS proxy returned an invalid address type.");
+            }
+            ReadExactly(stream, addressLength + 2, deadline, budget);
+        }
+
+        private static double ReadHttpResponse(Stream tls, Stopwatch deadline, int budget, Stopwatch measured) {
+            var header = new StringBuilder();
+            var buffer = new byte[1024];
+            double firstByte = 0;
+            while (header.Length < 16384) {
+                Task<int> read = tls.ReadAsync(buffer, 0, buffer.Length);
+                Wait(read, deadline, budget);
+                int length = read.Result;
+                if (length == 0) break;
+                if (header.Length == 0) firstByte = measured.Elapsed.TotalMilliseconds;
+                header.Append(Encoding.ASCII.GetString(buffer, 0, length));
+                string text = header.ToString();
+                if (text.IndexOf("\r\n\r\n", StringComparison.Ordinal) < 0) continue;
+                if (Regex.IsMatch(text, @"^HTTP/1\.[01] 204(?:[ \t][^\r\n]*)?\r\n")) return firstByte;
+                throw new IOException("The HTTPS endpoint did not return status 204.");
+            }
+            throw new IOException("The HTTPS response headers are incomplete.");
+        }
+
+        public static double Measure(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
+            var startup = Stopwatch.StartNew();
+            WaitForOwner(core, port, 0, startup, startupMs);
+            using (var client = new TcpClient(AddressFamily.InterNetwork)) {
+                client.NoDelay = true;
+                Wait(client.ConnectAsync(IPAddress.Loopback, port), startup, startupMs);
+                WaitForOwner(core, port, ((IPEndPoint)client.Client.LocalEndPoint).Port, startup, startupMs);
+                using (var stream = client.GetStream()) {
+                    var deadline = Stopwatch.StartNew();
+                    AuthenticateProxy(stream, user, password, deadline, timeoutMs);
+                    var measured = Stopwatch.StartNew();
+                    ConnectProxy(stream, target, deadline, timeoutMs);
+                    using (var tls = new SslStream(stream, false)) {
+                        Wait(tls.AuthenticateAsClientAsync(target.IdnHost, null, SslProtocols.None, false), deadline, timeoutMs);
+                        string request = "GET " + target.PathAndQuery + " HTTP/1.1\r\nHost: " + target.Authority +
+                            "\r\nUser-Agent: ZapretManager\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+                        Write(tls, Encoding.ASCII.GetBytes(request), deadline, timeoutMs);
+                        return ReadHttpResponse(tls, deadline, timeoutMs, measured);
+                    }
+                }
+            }
+        }
+    }
+}
+'@
+}
+
+function Measure-ZapretVpnUrlLatency {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Servers,
+        [Parameter(Mandatory)][Collections.IDictionary]$Binaries,
+        [uri]$ProbeUri = 'https://cp.cloudflare.com/generate_204',
+        [ValidateRange(500, 15000)][int]$TimeoutMs = 6500,
+        [ValidateRange(1, 4)][int]$ThrottleLimit = 4,
+        [scriptblock]$OnProgress
+    )
+
+    if ($Servers.Count -eq 0) { return }
+    if ($Servers.Count -gt 500) { throw 'More than 500 VPN latency targets were supplied.' }
+    if (-not $ProbeUri.IsAbsoluteUri -or $ProbeUri.Scheme -ne 'https' -or $ProbeUri.UserInfo -or $ProbeUri.Fragment -or
+        $ProbeUri.HostNameType -ne 'Dns' -or [Text.Encoding]::ASCII.GetByteCount($ProbeUri.IdnHost) -gt 255) {
+        throw 'The VPN latency endpoint must be an HTTPS URL with a DNS hostname.'
+    }
+
+    $records = @(foreach ($server in $Servers) {
+        if ($server -is [Collections.IDictionary]) {
+            $id = [string]$server['Id']
+            $outbound = $server['Outbound']
+        } else {
+            $id = [string]$server.Id
+            $outbound = $server.Outbound
+        }
+        if ($id -notmatch '^[a-f0-9]{64}$') { throw 'A VPN server ID is invalid.' }
+        [pscustomobject]@{ Id = $id; Outbound = $outbound; Result = $null }
+    })
+    Initialize-VpnUrlTransport
+    $state = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    $state.ImportPSModule([string[]]@((Join-Path $PSScriptRoot 'ZapretManager.VpnEngine.psm1')))
+
+    $probe = {
+        param($Outbound, [Collections.IDictionary]$Engines, [uri]$Url, [int]$BudgetMs)
+
+        $ErrorActionPreference = 'Stop'
+        $reservation = $process = $bytes = $null
+        $milliseconds = $null
+        $status = 'Unsupported'
+        try {
+            if ($null -eq $Outbound) { throw 'Empty outbound.' }
+            $status = 'Unreachable'
+            $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $reservation.ExclusiveAddressUse = $true
+            $reservation.Start()
+            $port = $reservation.LocalEndpoint.Port
+            $name = [guid]::NewGuid().ToString('N')
+            $password = [guid]::NewGuid().ToString('N')
+            $status = 'Unsupported'
+            $prepared = New-ZapretVpnProbeConfiguration -Outbound $Outbound -Port $port -Username $name -Password $password
+            if ($prepared.Core -notin 'SingBox', 'Xray') { throw 'Unsupported VPN core.' }
+            $binary = [string]$Engines[$prepared.Core]
+            if (-not $binary -or -not [IO.Path]::IsPathRooted($binary) -or -not [IO.File]::Exists($binary)) {
+                throw 'The VPN core is unavailable.'
+            }
+            $json = $prepared.Configuration | ConvertTo-Json -Depth 30 -Compress -WarningAction Stop
+            $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+            if ($bytes.Length -gt 512KB) { throw 'The VPN probe configuration is too large.' }
+
+            $status = 'Unreachable'
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $binary
+            $start.WorkingDirectory = [IO.Path]::GetDirectoryName($binary)
+            $start.Arguments = if ($prepared.Core -eq 'Xray') { 'run -c stdin: -format json' } else { 'run -c stdin' }
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $startup = [Diagnostics.Stopwatch]::StartNew()
+            $reservation.Stop()
+            $reservation = $null
+            $process = [Diagnostics.Process]::Start($start)
+            $null = $process.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+            $null = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+            $write = $process.StandardInput.BaseStream.WriteAsync($bytes, 0, $bytes.Length)
+            $remaining = 3500 - [int]$startup.ElapsedMilliseconds
+            if ($remaining -le 0 -or -not $write.Wait($remaining)) { throw [TimeoutException]::new() }
+            $process.StandardInput.BaseStream.Close()
+            [Array]::Clear($bytes, 0, $bytes.Length)
+            $bytes = $null
+            $remaining = 3500 - [int]$startup.ElapsedMilliseconds
+            if ($remaining -le 0) { throw [TimeoutException]::new() }
+            $elapsed = [ZapretManager.VpnUrlTransport]::Measure($process, $port, $name, $password, $Url, $remaining, $BudgetMs)
+            $milliseconds = if ($elapsed -lt 1) { 0 } else { [int][Math]::Round($elapsed, [MidpointRounding]::AwayFromZero) }
+            $status = 'Connected'
+        } catch {
+            $reason = $_.Exception.GetBaseException()
+            if ($reason -is [TimeoutException] -or ($reason -is [Net.Sockets.SocketException] -and $reason.SocketErrorCode -eq 'TimedOut')) {
+                $status = 'Timeout'
+            }
+        } finally {
+            if ($null -ne $reservation) { $reservation.Stop() }
+            if ($null -ne $bytes) { [Array]::Clear($bytes, 0, $bytes.Length) }
+            if ($null -ne $process) {
+                try {
+                    if (-not $process.HasExited) { $process.Kill() }
+                    $null = $process.WaitForExit(1500)
+                } catch {
+                    # The child may have exited between the check and Kill.
+                } finally {
+                    $process.Dispose()
+                }
+            }
+        }
+        [pscustomobject]@{ Milliseconds = $milliseconds; Status = $status }
+    }
+
+    $active = [Collections.Generic.List[object]]::new()
+    $pool = [runspacefactory]::CreateRunspacePool(1, $ThrottleLimit, $state, $Host)
+    $next = 0
+    $completed = 0
+    try {
+        $pool.Open()
+        while ($completed -lt $records.Count) {
+            while ($next -lt $records.Count -and $active.Count -lt $ThrottleLimit) {
+                $worker = [powershell]::Create()
+                $entry = [pscustomobject]@{ Record = $records[$next]; Worker = $worker; Handle = $null }
+                $active.Add($entry)
+                $worker.RunspacePool = $pool
+                $null = $worker.AddScript($probe.ToString()).AddArgument($entry.Record.Outbound)
+                $null = $worker.AddArgument($Binaries).AddArgument($ProbeUri).AddArgument($TimeoutMs)
+                $entry.Handle = $worker.BeginInvoke()
+                $next++
+            }
+            $previous = $completed
+            for ($index = $active.Count - 1; $index -ge 0; $index--) {
+                $entry = $active[$index]
+                if (-not $entry.Handle.IsCompleted) { continue }
+                try {
+                    $entry.Record.Result = $entry.Worker.EndInvoke($entry.Handle) | Select-Object -First 1
+                } catch {
+                    # A failed invocation must never expose the private VPN settings.
+                } finally {
+                    $entry.Worker.Dispose()
+                    $active.RemoveAt($index)
+                    $completed++
+                }
+            }
+            if ($completed -eq $previous) { Start-Sleep -Milliseconds 40 }
+            elseif ($OnProgress) {
+                try { & $OnProgress $completed $records.Count | Out-Null } catch { }
+            }
+        }
+        foreach ($record in $records) {
+            $measurement = $record.Result
+            [pscustomobject]@{
+                Id = $record.Id
+                Milliseconds = if ($measurement) { $measurement.Milliseconds } else { $null }
+                Status = if ($measurement) { $measurement.Status } else { 'Unreachable' }
+            }
+        }
+    } finally {
+        foreach ($entry in $active) { $entry.Worker.Dispose() }
+        $pool.Dispose()
+    }
+}
+
+Export-ModuleMember -Function Measure-ZapretVpnUrlLatency

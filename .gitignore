@@ -1,0 +1,9 @@
+/dist/
+/.release-verification-*/
+/offline-assets/*.zip
+/offline-assets/*.exe
+/.env
+
+/macOS/vendor/tgws/*.dmg
+/macOS/vendor/zapret/tpws
+**/__pycache__/

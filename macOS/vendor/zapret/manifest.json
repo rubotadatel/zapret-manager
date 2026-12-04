@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "component": "zapret tpws",
+  "version": "72.13",
+  "tag": "v72.13",
+  "commit": "87e058624c72863db53bdaf7fb6f16576dddb6ab",
+  "releaseUrl": "https://github.com/bol-van/zapret/releases/tag/v72.13",
+  "sourceUrl": "https://github.com/bol-van/zapret/tree/87e058624c72863db53bdaf7fb6f16576dddb6ab",
+  "sourceArchiveUrl": "https://github.com/bol-van/zapret/archive/87e058624c72863db53bdaf7fb6f16576dddb6ab.tar.gz",
+  "archive": {
+    "url": "https://github.com/bol-van/zapret/releases/download/v72.13/zapret-v72.13.zip",
+    "sha256": "c493e33a0dc4eba23a8686efdaba55f59755ad6ade3564aebd9d13f4c65e2e0c",
+    "checksumUrl": "https://github.com/bol-van/zapret/releases/download/v72.13/sha256sum.txt",
+    "checksumSha256": "3fbb8e0a99c6cd7cdc1acc316bdb6dd279e5595587f1398d3baef25e66cd4d5d"
+  },
+  "binary": {
+    "fileName": "tpws",
+    "upstreamPath": "zapret-v72.13/binaries/mac64/tpws",
+    "size": 270728,
+    "sha256": "441524a76f52597a0e5c816d25ed1adfd93e5c34cc56c56e0dc00533929d1761",
+    "format": "Mach-O universal",
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ]
+  },
+  "notices": "THIRD-PARTY-NOTICES.txt"
+}

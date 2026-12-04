@@ -1,0 +1,1458 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
+        Title="Zapret Manager" Width="1140" Height="780" MinWidth="930" MinHeight="650"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI" FontSize="13" Foreground="#15223A" Background="#F1F4F8">
+    <Window.Resources>
+        <Style TargetType="Button" x:Key="ActionButton">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#20324E"/>
+            <Setter Property="BorderBrush" Value="#C8D3E2"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#739AFC"/>
+                                <Setter TargetName="Face" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".86"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".72"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value=".47"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Button" x:Key="PrimaryButton" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#235AC8"/>
+            <Setter Property="BorderBrush" Value="#235AC8"/>
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#F4F7FB"/>
+            <Setter Property="Foreground" Value="#41526C"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="BorderBrush" Value="#DCE4F0"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="Foreground" Value="#18243A"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="BorderBrush" Value="#739AFC"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="DataGridRow">
+            <Setter Property="MinHeight" Value="40"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#F1F6FE"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#E3EDFF"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="Border" x:Key="ResultPill">
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="12,0,4,0"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="CornerRadius" Value="4"/>
+        </Style>
+        <Style TargetType="TextBlock" x:Key="ResultText">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style TargetType="Button" x:Key="HeroButton" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#BCD9FF"/>
+            <Setter Property="Foreground" Value="#102137"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="MinHeight" Value="35"/>
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Margin" Value="0,6,6,0"/>
+        </Style>
+        <SolidColorBrush x:Key="HomeIllustrationInk" Color="#629DFF"/>
+        <sys:Boolean x:Key="HomeMotionOff">False</sys:Boolean>
+        <Style x:Key="HomeMotionLayer" TargetType="Canvas">
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Tag" Value="{DynamicResource {x:Static SystemParameters.ClientAreaAnimationKey}}"/>
+            <Style.Triggers>
+                <Trigger Property="IsVisible" Value="False">
+                    <Setter Property="Tag" Value="{StaticResource HomeMotionOff}"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Minimized">
+                    <Setter Property="Tag" Value="{StaticResource HomeMotionOff}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="VpnPlanetMotion" TargetType="Canvas" BasedOn="{StaticResource HomeMotionLayer}">
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Tag, ElementName=HomeVpnToggleButton}" Value="True"/>
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <MultiDataTrigger.EnterActions>
+                        <BeginStoryboard Name="VpnRotation">
+                            <!-- A pass moves the map one tile, in sixteen held frames. -->
+                            <Storyboard RepeatBehavior="Forever">
+                                <DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" Duration="0:0:2.88">
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.00" Value="0"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.18" Value="-10"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.36" Value="-20"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.54" Value="-30"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.72" Value="-40"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:0.90" Value="-50"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.08" Value="-60"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.26" Value="-70"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.44" Value="-80"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.62" Value="-90"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.80" Value="-100"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:1.98" Value="-110"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:2.16" Value="-120"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:2.34" Value="-130"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:2.52" Value="-140"/>
+                                    <DiscreteDoubleKeyFrame KeyTime="0:0:2.70" Value="-150"/>
+                                </DoubleAnimationUsingKeyFrames>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </MultiDataTrigger.EnterActions>
+                    <MultiDataTrigger.ExitActions>
+                        <RemoveStoryboard BeginStoryboardName="VpnRotation"/>
+                    </MultiDataTrigger.ExitActions>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+        <DrawingBrush x:Key="VpnGlobeMap" Viewport="0,0,160,86" ViewportUnits="Absolute"
+                      Viewbox="0,0,160,86" ViewboxUnits="Absolute" TileMode="Tile">
+            <DrawingBrush.Drawing>
+                <GeometryDrawing>
+                    <GeometryDrawing.Pen><Pen Brush="{StaticResource HomeIllustrationInk}" Thickness=".58" LineJoin="Round"/></GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry>
+                        <PathGeometry Figures="M 1,13 L 12,7 23,9 29,6 38,12 33,18 42,20 38,27 29,27 25,34 19,33 21,39 18,40 12,34 11,27 3,23 Z
+                            M 21,39 L 29,40 34,44 44,48 42,56 36,61 33,70 27,76 26,67 28,57 22,52 18,46 Z
+                            M 41,4 L 53,3 57,8 50,16 45,15 Z
+                            M 61,24 L 65,18 70,18 68,12 77,7 80,11 76,18 83,17 89,11 103,12 108,8 125,11 131,15 144,15 152,21 145,26 134,24 132,31 125,32 120,39 115,36 118,45 114,43 107,33 102,35 98,45 92,37 89,30 81,31 77,26 71,29 66,25 Z
+                            M 65,31 L 76,29 83,33 86,40 92,41 87,48 83,51 80,60 74,65 70,58 69,47 63,44 60,38 Z
+                            M 85,59 L 89,52 91,53 88,61 Z M 111,48 L 119,47 123,51 117,52 Z
+                            M 122,59 L 132,55 136,58 142,57 149,67 144,72 136,70 131,72 121,68 Z"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+        <Style TargetType="Button" x:Key="WarningButton" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#FFF9EC"/>
+            <Setter Property="Foreground" Value="#774508"/>
+            <Setter Property="BorderBrush" Value="#E6BE78"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Padding" Value="12,5"/>
+        </Style>
+        <Style TargetType="Button" x:Key="DangerButton" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Foreground" Value="#9C2D47"/>
+            <Setter Property="BorderBrush" Value="#E5BFC9"/>
+        </Style>
+        <Style TargetType="RadioButton" x:Key="Navigation">
+            <Setter Property="Foreground" Value="#AEBED4"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Face" Background="Transparent" CornerRadius="7"
+                                BorderBrush="Transparent" BorderThickness="1" Padding="11,9">
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#1C2B45"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#253D58"/>
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#365679"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#76CFE8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#DCE4EF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="20"/>
+        </Style>
+        <DataTemplate x:Key="SiteMonitorCard">
+            <Border Style="{StaticResource Panel}" Padding="15,12,15,10" Margin="0,0,10,10">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="SiteName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="SiteAddress" FontSize="11" Foreground="#627189" TextTrimming="CharacterEllipsis" Margin="0,2,4,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" x:Name="RemoveSite" Visibility="Collapsed" ToolTip="Удалить сайт"
+                                AutomationProperties.Name="Удалить сайт" Style="{StaticResource ActionButton}"
+                                MinHeight="28" Width="28" Padding="0" VerticalAlignment="Top">
+                            <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets" FontSize="12"/>
+                        </Button>
+                    </Grid>
+                    <Grid Margin="0,9,0,4">
+                        <TextBlock x:Name="SiteReading" Text="Ожидание" FontSize="17" FontWeight="SemiBold" Foreground="#536580"/>
+                        <TextBlock x:Name="SiteChecked" FontSize="11" Foreground="#627189" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="49"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ScaleTop" FontSize="10" Foreground="#627189" VerticalAlignment="Top"/>
+                        <TextBlock Text="0 мс" FontSize="10" Foreground="#627189" VerticalAlignment="Bottom"/>
+                        <Viewbox Grid.Column="1" Stretch="Fill" Height="62" ClipToBounds="True">
+                            <Canvas Width="300" Height="62">
+                                <Path Stroke="#E0E7F0" StrokeThickness="1"
+                                      Data="M 2,5 H 298 M 2,31 H 298 M 2,57 H 298 M 2,5 V 57 M 150,5 V 57 M 298,5 V 57"/>
+                                <Path x:Name="ResponseLine" Stroke="#2868BC" StrokeThickness="2"
+                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                <Path x:Name="ResponsePoints" Fill="#2868BC"/>
+                                <Path x:Name="ErrorMarks" Stroke="#BD473D" StrokeThickness="1.6"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Grid>
+                    <Grid Margin="48,0,0,0">
+                        <TextBlock Text="−30 мин" FontSize="10" Foreground="#627189"/>
+                        <TextBlock Text="−15 мин" FontSize="10" Foreground="#627189" HorizontalAlignment="Center"/>
+                        <TextBlock Text="сейчас" FontSize="10" Foreground="#627189" HorizontalAlignment="Right"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+        <Style x:Key="HomeCard" TargetType="Border">
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
+                        <GradientStop Offset="0" Color="#0C1524"/>
+                        <GradientStop Offset="1" Color="#111F34"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="BorderBrush" Value="#26384F"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="MinHeight" Value="210"/>
+        </Style>
+        <Style x:Key="HomeCardLink" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#142136"/>
+            <Setter Property="BorderBrush" Value="#41536A"/>
+            <Setter Property="Foreground" Value="#DFE9F5"/>
+            <Setter Property="MinHeight" Value="35"/>
+            <Setter Property="Padding" Value="9,5"/>
+            <Setter Property="Margin" Value="0,6,6,0"/>
+        </Style>
+        <Style x:Key="FaqQuestion" TargetType="Expander">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,5,0,5"/>
+            <Setter Property="Padding" Value="0,4"/>
+        </Style>
+        <Style x:Key="PanelHeading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="21"/>
+        </Style>
+        <Style x:Key="Muted" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#576983"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="FaqAnswer" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Margin" Value="22,3,0,6"/>
+        </Style>
+        <Style x:Key="Glyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="3,0,10,0"/>
+        </Style>
+        <Style x:Key="Provider" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#172843"/>
+            <Setter Property="Height" Value="76"/>
+            <Setter Property="Margin" Value="0,0,9,9"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Face" Background="#F5F8FC" BorderBrush="#DCE4EF"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#EDF3FD"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#E7F0FF"/>
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#6999E4"/>
+                                <Setter TargetName="Face" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#235AC8"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value=".5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Background="#F1F4F8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="182"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Border Background="#132139" Padding="14,24,14,16">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                    <Grid Margin="3,0,0,31">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="37"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Image Width="35" Height="35" RenderOptions.BitmapScalingMode="HighQuality"
+                               Source="{Binding Icon, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"/>
+                        <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Zapret" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                            <TextBlock Text="Manager" FontSize="11" Foreground="#AEBED4"/>
+                        </StackPanel>
+                    </Grid>
+                    <RadioButton x:Name="HomeNav" GroupName="Navigation" IsChecked="True" Style="{StaticResource Navigation}" AutomationProperties.Name="Главная">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE80F;"/>
+                            <TextBlock Text="Главная"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="VpnNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="VPN">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE72E;"/>
+                            <TextBlock Text="VPN"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="TestsNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="Тесты">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE9D9;"/>
+                            <TextBlock Text="Тесты"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="SiteMonitorNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="Работа сайтов">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE774;"/>
+                            <TextBlock Text="Работа сайтов"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="ServiceSettingsNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="Настройки Zapret">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" Margin="3,0,4,0"/>
+                            <TextBlock Text="Настройки Zapret"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="UpdatesNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="Обновления">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE895;"/>
+                            <TextBlock Text="Обновления"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="DnsNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="DNS">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE968;"/>
+                            <TextBlock Text="DNS"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="FaqNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="FAQ">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE897;"/>
+                            <TextBlock Text="FAQ"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="#30415C" BorderThickness="0,1,0,0" Padding="0,13,0,0" Margin="6,8,4,0">
+                    <TextBlock x:Name="VersionText" Foreground="#B5C6DB" FontSize="12"
+                               Text="Zapret Manager" TextWrapping="Wrap"/>
+                </Border>
+                <Border/>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1" Margin="23,21,23,15">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Margin="0,0,0,13">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PageTitle" Text="Главная" FontSize="28" FontWeight="SemiBold"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="AppUpdateNotice" Style="{StaticResource ActionButton}" Visibility="Collapsed"
+                            MinHeight="0" Padding="9,5" Margin="0,0,8,0" ToolTip="Открыть вкладку «Обновления»"
+                            AutomationProperties.LiveSetting="Polite"/>
+                    <Border Background="#E6EEF8" CornerRadius="5" Padding="9,5" VerticalAlignment="Center" MaxWidth="235">
+                        <TextBlock x:Name="VpnBadge" Text="Проверка VPN…" Foreground="#385471" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <Border x:Name="VpnBanner" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,9"
+                    Background="#FFF3D9" BorderThickness="1" BorderBrush="#F1D49D" CornerRadius="8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE7BA;" Foreground="#95590A" Margin="1,0,10,0"/>
+                    <TextBlock x:Name="VpnBannerText" Grid.Column="1" Text="При активном VPN Zapret и TgWs Proxy могут работать нестабильно."
+                               Foreground="#76450A" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="StopBothButton" Grid.Column="2" Content="Остановить оба"
+                            Style="{StaticResource WarningButton}" VerticalAlignment="Center" IsEnabled="False"/>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="2">
+                <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Grid Grid.IsSharedSizeScope="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource HomeCard}">
+                                <Grid ClipToBounds="True">
+                                    <Canvas IsHitTestVisible="False" ClipToBounds="True" Opacity=".50">
+                                        <Canvas.OpacityMask>
+                                            <LinearGradientBrush StartPoint=".10,.8" EndPoint=".86,.28">
+                                                <GradientStop Offset="0" Color="#20FFFFFF"/>
+                                                <GradientStop Offset=".55" Color="#A0FFFFFF"/>
+                                                <GradientStop Offset="1" Color="White"/>
+                                            </LinearGradientBrush>
+                                        </Canvas.OpacityMask>
+                                        <Viewbox Canvas.Right="-37" Canvas.Top="-31" Width="288" Height="232">
+                                            <Canvas Width="124" Height="100">
+                                                <Path Data="M 5,82 C -1,72 11,57 31,43 M 96,12 C 110,8 123,9 124,17"
+                                                      Stroke="{StaticResource HomeIllustrationInk}" StrokeThickness=".48" StrokeDashArray="3 3" Opacity=".56"/>
+                                                <Canvas Canvas.Left="29" Canvas.Top="7" Width="86" Height="86">
+                                                    <Canvas.Clip><EllipseGeometry Center="43,43" RadiusX="43" RadiusY="43"/></Canvas.Clip>
+                                                    <Canvas Width="86" Height="86">
+                                                        <Canvas.RenderTransform><RotateTransform Angle="-17" CenterX="43" CenterY="43"/></Canvas.RenderTransform>
+                                                        <Path Stroke="{StaticResource HomeIllustrationInk}" StrokeThickness=".43" Opacity=".63"
+                                                              Data="M 43,0 C -5,18 -5,68 43,86 M 43,0 C 10,16 10,70 43,86 M 43,0 C 27,17 27,69 43,86 M 43,0 V 86 M 43,0 C 59,17 59,69 43,86 M 43,0 C 76,16 76,70 43,86 M 43,0 C 91,18 91,68 43,86
+                                                                    M 15,10 Q 43,20 71,10 M 6,21 Q 43,34 80,21 M 1,34 Q 43,47 85,34 M 0,48 Q 43,61 86,48 M 4,62 Q 43,74 82,62 M 14,75 Q 43,83 72,75"/>
+                                                        <Canvas x:Name="HomeVpnPlanetSurface" Style="{StaticResource VpnPlanetMotion}">
+                                                            <Canvas.RenderTransform><TranslateTransform/></Canvas.RenderTransform>
+                                                            <Rectangle Width="246" Height="86" Fill="{StaticResource VpnGlobeMap}"/>
+                                                        </Canvas>
+                                                    </Canvas>
+                                                </Canvas>
+                                                <Ellipse Canvas.Left="29" Canvas.Top="7" Width="86" Height="86"
+                                                         Stroke="{StaticResource HomeIllustrationInk}" StrokeThickness=".69"/>
+                                                <Path Data="M 124,17 C 126,30 105,50 75,66 C 40,85 10,93 5,82"
+                                                      Stroke="{StaticResource HomeIllustrationInk}" StrokeThickness=".68" Opacity=".88"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Canvas>
+                                    <Grid Margin="18">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto" SharedSizeGroup="HomeCardActions"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel VerticalAlignment="Top" Margin="0,0,0,12">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                <Ellipse x:Name="HomeVpnDot" Width="8" Height="8" Fill="#B9C9DD" Margin="0,1,7,0"/>
+                                                <TextBlock x:Name="HomeVpnState" Foreground="#D2E6EE" Text="Отключён"
+                                                           AutomationProperties.LiveSetting="Polite"/>
+                                            </StackPanel>
+                                            <TextBlock Text="VPN" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
+                                            <TextBlock x:Name="HomeVpnProfile" Text="Профиль не выбран" Foreground="#D3E2F0"
+                                                       FontSize="13" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                            <TextBlock x:Name="HomeVpnServer" Foreground="#D3E2F0" FontSize="13"
+                                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Row="1" VerticalAlignment="Top">
+                                            <Button x:Name="HomeVpnToggleButton" Style="{StaticResource HeroButton}" IsEnabled="False"
+                                                    AutomationProperties.Name="{Binding Text, ElementName=HomeVpnToggleLabel}">
+                                                <TextBlock x:Name="HomeVpnToggleLabel" Text="Настроить VPN"/>
+                                            </Button>
+                                            <Button x:Name="HomeVpnProfilesButton" Content="Профили VPN"
+                                                    Style="{StaticResource HomeCardLink}" IsEnabled="False"/>
+                                        </WrapPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource HomeCard}">
+                                <Grid ClipToBounds="True">
+                                    <Canvas x:Name="ZapretLockBackdrop" Width="190" Height="178" HorizontalAlignment="Right"
+                                            VerticalAlignment="Top" Margin="0,5,4,0" Opacity=".48"
+                                            IsHitTestVisible="False" Focusable="False">
+                                        <Canvas.RenderTransform><RotateTransform Angle="-9" CenterX="98" CenterY="90"/></Canvas.RenderTransform>
+                                        <Canvas.Resources>
+                                            <PathGeometry x:Key="LockHousingSilhouette"
+                                                Figures="M 42,79 H 146 Q 151,79 154,83 L 159,86 Q 162,89 162,93 V 153 Q 162,161 154,161 H 53 Q 48,161 46,159 L 39,154 Q 35,152 35,148 V 86 Q 35,79 42,79 Z"/>
+                                            <PathGeometry x:Key="LockLeftMetal"
+                                                Figures="M 52,79 L 52,58 C 52,31 70,12 96,12 L 92,17 97,19 93,24 C 76,25 64,40 64,58 L 64,79"/>
+                                            <PathGeometry x:Key="LockRightMetal"
+                                                Figures="M 140,79 L 140,58 C 140,31 122,12 96,12 L 92,17 97,19 93,24 C 112,23 128,37 128,58 L 128,79"/>
+                                            <Style x:Key="LockContour" TargetType="Path">
+                                                <Setter Property="Stroke" Value="{StaticResource HomeIllustrationInk}"/>
+                                                <Setter Property="StrokeThickness" Value="1.25"/>
+                                                <Setter Property="StrokeLineJoin" Value="Round"/>
+                                                <Setter Property="StrokeStartLineCap" Value="Round"/>
+                                                <Setter Property="StrokeEndLineCap" Value="Round"/>
+                                            </Style>
+                                        </Canvas.Resources>
+                                        <Path x:Name="LockLeftShackle" Data="{StaticResource LockLeftMetal}">
+                                            <Path.Style>
+                                                <Style TargetType="Path" BasedOn="{StaticResource LockContour}">
+                                                    <Setter Property="RenderTransform"><Setter.Value><RotateTransform CenterX="58" CenterY="79"/></Setter.Value></Setter>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Tag, ElementName=ZapretToggleButton}" Value="True">
+                                                            <Setter Property="RenderTransform"><Setter.Value><RotateTransform CenterX="58" CenterY="79" Angle="-16"/></Setter.Value></Setter>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Path.Style>
+                                        </Path>
+                                        <Path x:Name="LockRightShackle" Data="{StaticResource LockRightMetal}">
+                                            <Path.Style>
+                                                <Style TargetType="Path" BasedOn="{StaticResource LockContour}">
+                                                    <Setter Property="RenderTransform"><Setter.Value><RotateTransform CenterX="134" CenterY="79"/></Setter.Value></Setter>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Tag, ElementName=ZapretToggleButton}" Value="True">
+                                                            <Setter Property="RenderTransform"><Setter.Value><RotateTransform CenterX="134" CenterY="79" Angle="21"/></Setter.Value></Setter>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Path.Style>
+                                        </Path>
+                                        <Path x:Name="LockSnapMarks" Style="{StaticResource LockContour}" Opacity="0"
+                                              Data="M 85,3 L 88,8 M 100,0 L 99,5 M 112,5 L 108,9"/>
+                                        <Path Style="{StaticResource LockContour}" Data="{StaticResource LockHousingSilhouette}"/>
+                                        <Path Style="{StaticResource LockContour}" Opacity=".72"
+                                              Data="M 146,79 Q 153,79 153,86 V 148 Q 153,155 146,155 H 42 Q 38,155 36,152 M 152,151 L 160,157"/>
+                                        <Path Style="{StaticResource LockContour}" StrokeThickness=".85" Opacity=".55"
+                                              Data="M 43,87 H 145 M 43,146 H 145 M 44,142 H 144"/>
+                                        <Path Style="{StaticResource LockContour}"
+                                              Data="M 94,100 C 88,100 85,104 85,109 C 85,113 87,115 90,117 L 87,131 H 101 L 98,117 C 101,115 103,113 103,109 C 103,104 100,100 94,100 Z"/>
+                                        <Canvas x:Name="LockShardDepth" Width="190" Height="178" IsHitTestVisible="False">
+                                            <!-- Above the orbit centre, the housing hides the far arc; the near arc crosses the face. -->
+                                            <Canvas.Clip>
+                                                <CombinedGeometry GeometryCombineMode="Exclude">
+                                                    <CombinedGeometry.Geometry1><RectangleGeometry Rect="-32,-40,256,256"/></CombinedGeometry.Geometry1>
+                                                    <CombinedGeometry.Geometry2>
+                                                        <CombinedGeometry GeometryCombineMode="Intersect" Geometry1="{StaticResource LockHousingSilhouette}">
+                                                            <CombinedGeometry.Geometry2><RectangleGeometry Rect="0,0,190,119"/></CombinedGeometry.Geometry2>
+                                                        </CombinedGeometry>
+                                                    </CombinedGeometry.Geometry2>
+                                                </CombinedGeometry>
+                                            </Canvas.Clip>
+                                            <Canvas x:Name="LockShardOrbit" Width="190" Height="178" IsHitTestVisible="False">
+                                                <Canvas.Style>
+                                                    <Style TargetType="Canvas" BasedOn="{StaticResource HomeMotionLayer}">
+                                                        <Setter Property="Opacity" Value="0"/>
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Tag, ElementName=ZapretToggleButton}" Value="True"/>
+                                                                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Opacity" Value="1"/>
+                                                                <MultiDataTrigger.EnterActions>
+                                                                    <BeginStoryboard Name="LockShardFlight">
+                                                                        <Storyboard>
+                                                                            <!-- Shift the expanding orbit from the fracture to the centre of the lock. -->
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(RotateTransform.Angle)"
+                                                                                             From="-7" To="353" Duration="0:0:4.8" RepeatBehavior="Forever"/>
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleX)"
+                                                                                             From=".025" To="1.09" BeginTime="0:0:0.075" Duration="0:0:0.48" DecelerationRatio=".7"/>
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(ScaleTransform.ScaleY)"
+                                                                                             From=".025" To=".40" BeginTime="0:0:0.075" Duration="0:0:0.48" DecelerationRatio=".7"/>
+                                                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[2].(TranslateTransform.Y)"
+                                                                                             From="-66" To="36" BeginTime="0:0:0.075" Duration="0:0:0.48" DecelerationRatio=".7"/>
+                                                                        </Storyboard>
+                                                                    </BeginStoryboard>
+                                                                </MultiDataTrigger.EnterActions>
+                                                                <MultiDataTrigger.ExitActions>
+                                                                    <RemoveStoryboard BeginStoryboardName="LockShardFlight"/>
+                                                                </MultiDataTrigger.ExitActions>
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Canvas.Style>
+                                                <Canvas.RenderTransform>
+                                                    <TransformGroup>
+                                                        <RotateTransform CenterX="95" CenterY="83"/>
+                                                        <ScaleTransform CenterX="95" CenterY="83" ScaleX="0" ScaleY="0"/>
+                                                        <TranslateTransform Y="-66"/>
+                                                    </TransformGroup>
+                                                </Canvas.RenderTransform>
+                                                <Path x:Name="LockShardLeading" Canvas.Left="16" Canvas.Top="51" Style="{StaticResource LockContour}"
+                                                      Data="M 0,3 Q 5,-1 13,1 L 9,7 4,6 1,10 Z"/>
+                                                <Path Canvas.Left="164" Canvas.Top="43" Style="{StaticResource LockContour}"
+                                                      Data="M 0,0 L 8,3 5,5 8,11 2,8 Z"/>
+                                                <Path Canvas.Left="99" Canvas.Top="162" Style="{StaticResource LockContour}"
+                                                      Data="M 0,3 L 10,0 7,4 3,7 Z"/>
+                                            </Canvas>
+                                        </Canvas>
+                                        <Canvas x:Name="LockUpperShardDepth" Width="190" Height="178" IsHitTestVisible="False">
+                                            <Canvas.Clip>
+                                                <CombinedGeometry GeometryCombineMode="Exclude">
+                                                    <CombinedGeometry.Geometry1><RectangleGeometry Rect="-32,-40,256,256"/></CombinedGeometry.Geometry1>
+                                                    <CombinedGeometry.Geometry2>
+                                                        <CombinedGeometry GeometryCombineMode="Intersect">
+                                                            <CombinedGeometry.Geometry1><RectangleGeometry Rect="0,0,190,47"/></CombinedGeometry.Geometry1>
+                                                            <CombinedGeometry.Geometry2>
+                                                                <GeometryGroup>
+                                                                    <PathGeometry Figures="{Binding Figures, Source={StaticResource LockLeftMetal}}"
+                                                                                  Transform="{Binding RenderTransform, ElementName=LockLeftShackle}"/>
+                                                                    <PathGeometry Figures="{Binding Figures, Source={StaticResource LockRightMetal}}"
+                                                                                  Transform="{Binding RenderTransform, ElementName=LockRightShackle}"/>
+                                                                </GeometryGroup>
+                                                            </CombinedGeometry.Geometry2>
+                                                        </CombinedGeometry>
+                                                    </CombinedGeometry.Geometry2>
+                                                </CombinedGeometry>
+                                            </Canvas.Clip>
+                                            <!-- Sharing the two live transforms makes both tiers burst from the same fracture. -->
+                                            <Canvas x:Name="LockUpperShardOrbit" Canvas.Top="-66"
+                                                    Opacity="{Binding Opacity, ElementName=LockShardOrbit}"
+                                                    RenderTransform="{Binding RenderTransform.Children[1], ElementName=LockShardOrbit}">
+                                                <Canvas Canvas.Top="75" RenderTransform="{Binding RenderTransform.Children[0], ElementName=LockShardOrbit}">
+                                                    <Path x:Name="LockUpperShardLeading" Canvas.Left="116" Canvas.Top="22"
+                                                          Style="{StaticResource LockContour}" StrokeThickness="1.4"
+                                                          Data="M 0,1 L 9,0 7,4 4,7 1,6 Z"/>
+                                                    <Path Canvas.Left="151" Canvas.Top="101" Style="{StaticResource LockContour}" StrokeThickness="1.4"
+                                                          Data="M 0,0 Q 5,1 10,5 L 8,9 3,6 Z"/>
+                                                    <Path Canvas.Left="31" Canvas.Top="93" Style="{StaticResource LockContour}" StrokeThickness="1.4"
+                                                          Data="M 0,4 L 6,0 12,2 7,6 3,7 Z"/>
+                                                </Canvas>
+                                            </Canvas>
+                                        </Canvas>
+                                    </Canvas>
+                                    <Grid Margin="18">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto" SharedSizeGroup="HomeCardActions"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel VerticalAlignment="Top" Margin="0,0,0,15">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                <Ellipse x:Name="ServiceDot" Width="8" Height="8" Fill="#B9C9DD" Margin="0,1,7,0"/>
+                                                <TextBlock x:Name="ServiceText" Foreground="#D2E6EE" Text="Проверка службы…"
+                                                           AutomationProperties.LiveSetting="Polite"/>
+                                            </StackPanel>
+                                            <TextBlock Text="Zapret" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
+                                            <TextBlock x:Name="CurrentProfile" Text="Профиль не определён" Foreground="#D3E2F0"
+                                                       FontSize="13" Margin="0,5,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                       LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="36"
+                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Row="1" VerticalAlignment="Top">
+                                            <Button x:Name="ZapretToggleButton" Style="{StaticResource HeroButton}" Background="#A5E4D2"
+                                                    IsEnabled="False" AutomationProperties.Name="{Binding Text, ElementName=ZapretToggleLabel}">
+                                                <Button.Resources>
+                                                    <Storyboard x:Key="ZapretShackleBreak" FillBehavior="Stop">
+                                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LockLeftShackle"
+                                                            Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)">
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.060" Value="2"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.135" Value="-22"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.230" Value="-13"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.320" Value="-16"/>
+                                                        </DoubleAnimationUsingKeyFrames>
+                                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LockRightShackle"
+                                                            Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)">
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.060" Value="-2"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.135" Value="28"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.230" Value="17"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.320" Value="21"/>
+                                                        </DoubleAnimationUsingKeyFrames>
+                                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="LockSnapMarks" Storyboard.TargetProperty="Opacity">
+                                                            <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="0"/>
+                                                            <DiscreteDoubleKeyFrame KeyTime="0:0:0.085" Value="1"/>
+                                                            <LinearDoubleKeyFrame KeyTime="0:0:0.260" Value="0"/>
+                                                        </DoubleAnimationUsingKeyFrames>
+                                                    </Storyboard>
+                                                </Button.Resources>
+                                                <TextBlock x:Name="ZapretToggleLabel" Text="Запустить"/>
+                                            </Button>
+                                            <Button x:Name="HomeProfilesButton" Content="Выбрать профиль"
+                                                    Style="{StaticResource HomeCardLink}" IsEnabled="False"/>
+                                            <Button x:Name="HomeOpenFolderButton" Content="Открыть папку zapret"
+                                                    Style="{StaticResource HomeCardLink}" IsEnabled="False"/>
+                                        </WrapPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <Border Style="{StaticResource Panel}" Margin="0,12,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Viewbox Grid.Column="1" MaxWidth="260" Height="80" Margin="4,-10,14,-10"
+                                         VerticalAlignment="Center" IsHitTestVisible="False" Focusable="False">
+                                    <Canvas x:Name="TgFlightArtwork" Width="224" Height="80" IsHitTestVisible="False">
+                                        <Canvas.RenderTransform><TranslateTransform/></Canvas.RenderTransform>
+                                        <Canvas.Style>
+                                            <Style TargetType="Canvas" BasedOn="{StaticResource HomeMotionLayer}">
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Tag, ElementName=TgToggleButton}" Value="True"/>
+                                                            <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                        </MultiDataTrigger.Conditions>
+                                                        <MultiDataTrigger.EnterActions>
+                                                            <BeginStoryboard Name="TgFlightClock">
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)"
+                                                                                     From="0" To="-1.4" Duration="0:0:1.45" AutoReverse="True"
+                                                                                     RepeatBehavior="Forever" AccelerationRatio=".5" DecelerationRatio=".5"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </MultiDataTrigger.EnterActions>
+                                                        <MultiDataTrigger.ExitActions>
+                                                            <RemoveStoryboard BeginStoryboardName="TgFlightClock"/>
+                                                        </MultiDataTrigger.ExitActions>
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Canvas.Style>
+                                        <Path x:Name="TgTrailRoots" StrokeThickness="1.05" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Opacity="{Binding Opacity, ElementName=TgWindStreams}"
+                                              Data="M 127,40 C 112,44 101,53 83,49 S 57,43 44,49 S 29,57 20,55
+                                                    M 145,52 C 126,55 112,65 91,61 S 61,52 41,58 S 20,66 4,64
+                                                    M 149,67 C 134,69 124,76 109,73 S 86,65 74,69 S 64,74 57,74">
+                                            <Path.Stroke>
+                                                <SolidColorBrush Color="{Binding Color, Source={StaticResource HomeIllustrationInk}}" Opacity=".52"/>
+                                            </Path.Stroke>
+                                            <Path.OpacityMask>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                    <GradientStop Offset="0" Color="#10FFFFFF"/>
+                                                    <GradientStop Offset=".35" Color="#9DFFFFFF"/>
+                                                    <GradientStop Offset=".79" Color="#F0FFFFFF"/>
+                                                    <GradientStop Offset="1" Color="#CDFFFFFF"/>
+                                                </LinearGradientBrush>
+                                            </Path.OpacityMask>
+                                        </Path>
+                                        <Path x:Name="TgWindStreams" Stroke="{StaticResource HomeIllustrationInk}"
+                                              StrokeThickness="1.55" StrokeDashArray="18,24" StrokeDashCap="Round"
+                                              Data="{Binding Data, ElementName=TgTrailRoots}"
+                                              OpacityMask="{Binding OpacityMask, ElementName=TgTrailRoots}">
+                                            <Path.Style>
+                                                <Style TargetType="Path">
+                                                    <Setter Property="Opacity" Value="0"/>
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding Tag, ElementName=TgToggleButton}" Value="True"/>
+                                                                <Condition Binding="{Binding Tag, ElementName=TgFlightArtwork}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Opacity" Value=".60"/>
+                                                            <MultiDataTrigger.EnterActions>
+                                                                <BeginStoryboard Name="TgWindClock">
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation Storyboard.TargetProperty="StrokeDashOffset" From="0" To="-42"
+                                                                                         Duration="0:0:1.65" RepeatBehavior="Forever"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </MultiDataTrigger.EnterActions>
+                                                            <MultiDataTrigger.ExitActions>
+                                                                <RemoveStoryboard BeginStoryboardName="TgWindClock"/>
+                                                            </MultiDataTrigger.ExitActions>
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Path.Style>
+                                        </Path>
+                                        <Path x:Name="TgPaperPlane" Stroke="{StaticResource HomeIllustrationInk}" Opacity=".82"
+                                              StrokeThickness="1.65" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Data="M 138,37 L 207,10 L 194,66 L 172,51 L 158,61 L 157,44 Z M 157,44 L 198,18 L 165,47 L 158,61 M 165,47 L 172,51"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <StackPanel Margin="0,0,14,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse x:Name="TgDot" Width="8" Height="8" Fill="#8496AA" Margin="0,0,7,0"/>
+                                        <TextBlock x:Name="TgStatusText" Text="Проверка TgWs Proxy…" Style="{StaticResource Muted}"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
+                                    <TextBlock Text="TgWs Proxy" Style="{StaticResource PanelHeading}" Margin="0,3,0,0"/>
+                                    <TextBlock Text="Локальный прокси для Telegram" Style="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                    <Button x:Name="TgCopyButton" Content="Скопировать ссылку" Style="{StaticResource ActionButton}"
+                                            Visibility="Hidden" IsEnabled="False" Margin="0,0,8,0"/>
+                                    <Button x:Name="TgToggleButton" Content="К обновлениям" Style="{StaticResource PrimaryButton}"
+                                            MinWidth="124" IsEnabled="False"/>
+                                </WrapPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Grid x:Name="TestsPage" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel x:Name="TestsActions" Margin="0,0,0,11" LastChildFill="True">
+                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <Button x:Name="TestActiveButton" Content="Проверить активный" Style="{StaticResource ActionButton}"
+                                    IsEnabled="False" Margin="0,0,7,0"/>
+                            <Button x:Name="TestAllButton" Content="Проверить стратегии…" Style="{StaticResource ActionButton}"
+                                    IsEnabled="False" Margin="0,0,7,0"
+                                    ToolTip="Выберите профили для последовательной проверки."/>
+                            <Button x:Name="AutotuneButton" Content="Автоподбор и генерация" Style="{StaticResource PrimaryButton}"
+                                    IsEnabled="False" Margin="0,0,7,0"
+                                    ToolTip="Проверить стратегии для YouTube и Discord. Если работают разные профили, попробовать объединить совместимые правила."/>
+                            <Button x:Name="StopStrategyTestButton" Content="Остановить тест" Style="{StaticResource WarningButton}"
+                                    IsEnabled="False" Visibility="Collapsed"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="TestsConnectionHint" Text="Отключите VPN перед тестом" Style="{StaticResource Muted}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                    <Border x:Name="StrategyFolderPanel" Grid.Row="1" Style="{StaticResource Panel}" Margin="0,0,0,10" Padding="12,8">
+                        <DockPanel LastChildFill="True">
+                            <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                                <Button x:Name="AutotuneResultsButton" Content="Итоги подбора" Style="{StaticResource ActionButton}"
+                                        Visibility="Collapsed" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
+                                <Button x:Name="TestsImportStrategyButton" Content="Импортировать .bat" Style="{StaticResource ActionButton}"
+                                        IsEnabled="False" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
+                                <Button x:Name="TestsEditListsButton" Content="Редактор lists" Style="{StaticResource ActionButton}"
+                                        IsEnabled="False" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
+                                <Button x:Name="TestsOpenFolderButton" Content="Открыть папку zapret"
+                                        Style="{StaticResource ActionButton}" IsEnabled="False" MinHeight="34" Padding="10,5"
+                                        Margin="6,3,0,3"/>
+                            </WrapPanel>
+                            <TextBlock Text="Стратегии winws 1.x и списки Zapret"
+                                       TextWrapping="Wrap" Style="{StaticResource Muted}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                    <Border x:Name="TestsResultsPanel" Grid.Row="2" Style="{StaticResource Panel}" Padding="0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DataGrid x:Name="ProfilesGrid" AutomationProperties.Name="Результаты проверки профилей"
+                                      Background="White" AlternatingRowBackground="#FAFBFE" BorderThickness="0"
+                                      EnableRowVirtualization="True" HeadersVisibility="Column"
+                                      ColumnWidth="*" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EAF0F7"
+                                      AutoGenerateColumns="False" IsReadOnly="True" CanUserResizeRows="False" CanUserReorderColumns="False"
+                                      SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto">
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="Профиль" Width="1.72*" MinWidth="183" SortMemberPath="DisplayName">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="12,0,4,0" VerticalAlignment="Center" ToolTip="{Binding BatchName}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                                               FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding CurrentMark}" FontSize="11"
+                                                               Foreground="#1C4CA6" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Discord" Width="*" MinWidth="91" SortMemberPath="DiscordLabel">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource ResultPill}" Background="{Binding DiscordBackground}" ToolTip="{Binding DiscordDetails}">
+                                                    <TextBlock Style="{StaticResource ResultText}" Text="{Binding DiscordLabel}" Foreground="{Binding DiscordColor}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Изображения Discord" Width="1.25*" MinWidth="153" SortMemberPath="ImagesLabel">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource ResultPill}" Background="{Binding ImagesBackground}" ToolTip="{Binding ImagesDetails}">
+                                                    <TextBlock Style="{StaticResource ResultText}" Text="{Binding ImagesLabel}" Foreground="{Binding ImagesColor}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="YouTube" Width="*" MinWidth="91" SortMemberPath="YouTubeLabel">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource ResultPill}" Background="{Binding YouTubeBackground}" ToolTip="{Binding YouTubeDetails}">
+                                                    <TextBlock Style="{StaticResource ResultText}" Text="{Binding YouTubeLabel}" Foreground="{Binding YouTubeColor}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Width="*" MinWidth="112" SortMemberPath="LatencyMs">
+                                        <DataGridTemplateColumn.Header>
+                                            <TextBlock Text="Отклик HTTPS" ToolTip="Медиана времени успешных запросов к Discord и YouTube через физический адаптер. Включает TCP, TLS и получение ответа, для изображений — загрузку файла."/>
+                                        </DataGridTemplateColumn.Header>
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding LatencyLabel}" Foreground="#526580" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTemplateColumn Header="Проверено" Width="*" MinWidth="104" SortMemberPath="CheckedSort">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding CheckedLabel}" Foreground="#526580" Margin="12,0,0,0"
+                                                           VerticalAlignment="Center" ToolTip="{Binding CheckedDetails}"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <Border Grid.Row="1" Background="#F8FAFE" BorderBrush="#E1E8F3" BorderThickness="0,1,0,0"
+                                    Padding="15,12" CornerRadius="0,0,8,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="SelectedTitle" Text="Выберите профиль" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="SelectedDetails" Text="Подробности проверки появятся здесь."
+                                                   Style="{StaticResource Muted}" Margin="0,3,16,0"/>
+                                    </StackPanel>
+                                    <Button x:Name="SwitchButton" Grid.Column="1" Content="Включить профиль"
+                                            Style="{StaticResource PrimaryButton}" VerticalAlignment="Center" MinWidth="147"
+                                            IsEnabled="False" ToolTip="Применить профиль к службе zapret с правами администратора"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+                    <Border x:Name="TestsEmptyPanel" Grid.Row="2" Style="{StaticResource Panel}" Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440" Margin="20">
+                            <TextBlock x:Name="TestsEmptyTitle" Text="Zapret ещё не установлен" Style="{StaticResource PanelHeading}"
+                                       FontSize="20" TextAlignment="Center" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="TestsEmptyDetails" Text="После установки здесь появятся профили и их результаты."
+                                       Style="{StaticResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            <Button x:Name="TestsInstallButton" Content="Установить zapret" Style="{StaticResource PrimaryButton}"
+                                    HorizontalAlignment="Center" Margin="0,16,0,0" IsEnabled="False"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <ScrollViewer x:Name="SiteMonitorPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,14" Padding="16,13">
+                            <StackPanel>
+                                <TextBlock Text="Время ответа" Style="{StaticResource PanelHeading}"/>
+                                <TextBlock Text="Каждую минуту проверяем, за сколько сайт присылает заголовки HTTP. На графиках видны последние 30 минут. Крестик означает ошибку."
+                                           Style="{StaticResource Muted}" Margin="0,4,0,8"/>
+                                <Label Content="_Адрес сайта" Target="{Binding ElementName=SiteMonitorAddress}" Padding="0,0,0,4" FontWeight="SemiBold"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SiteMonitorAddress" MinHeight="34" Padding="8,4" VerticalContentAlignment="Center"
+                                             MaxLength="2048" ToolTip="Например, https://example.org" AutomationProperties.Name="Адрес сайта"/>
+                                    <Button Grid.Column="1" x:Name="SiteMonitorAdd" Content="Добавить сайт" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}"/>
+                                </Grid>
+                                <TextBlock x:Name="SiteMonitorMessage" Visibility="Collapsed" Margin="0,7,0,0" Foreground="#A3343F"
+                                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Border>
+                        <UniformGrid x:Name="SiteMonitorCards" Columns="2"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="ServiceSettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <StackPanel x:Name="ServiceSettingsForm" Visibility="Collapsed">
+                            <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="Игровой фильтр" Style="{StaticResource PanelHeading}"/>
+                                    <Label Content="_Game Filter" Target="{Binding ElementName=GameModePicker}" Padding="0,8,0,4"/>
+                                    <ComboBox x:Name="GameModePicker" SelectedValuePath="Tag" MinHeight="34" Padding="8,4">
+                                        <ComboBoxItem Tag="disabled" Content="Выключен"/>
+                                        <ComboBoxItem Tag="all" Content="TCP и UDP"/>
+                                        <ComboBoxItem Tag="tcp" Content="Только TCP"/>
+                                        <ComboBoxItem Tag="udp" Content="Только UDP"/>
+                                    </ComboBox>
+                                    <StackPanel x:Name="GamePortRanges" Margin="0,10,0,0">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,7,0">
+                                                <Label Content="Порты _TCP" Target="{Binding ElementName=GameTcpPorts}" Padding="0,0,0,4"/>
+                                                <TextBox x:Name="GameTcpPorts" MinHeight="33" Padding="8,5" MaxLength="1024"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                                <Label Content="Порты _UDP" Target="{Binding ElementName=GameUdpPorts}" Padding="0,0,0,4"/>
+                                                <TextBox x:Name="GameUdpPorts" MinHeight="33" Padding="8,5" MaxLength="1024"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="Укажите порты или диапазоны через запятую, например 443,1024-65535."
+                                                   Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="Фильтр IP-адресов" Style="{StaticResource PanelHeading}"/>
+                                    <Label Content="_IPSet Filter" Target="{Binding ElementName=IpSetModePicker}" Padding="0,8,0,4"/>
+                                    <ComboBox x:Name="IpSetModePicker" SelectedValuePath="Tag" MinHeight="34" Padding="8,4">
+                                        <ComboBoxItem Tag="any" Content="Все адреса (any)"/>
+                                        <ComboBoxItem Tag="none" Content="Ни одного адреса (none)"/>
+                                        <ComboBoxItem x:Name="IpSetLoadedOption" Tag="loaded" Content="Адреса из списка (loaded)"/>
+                                    </ComboBox>
+                                    <TextBlock x:Name="IpSetListHint" Text="Для режима «Из списка» нужен сохранённый список IP-адресов."
+                                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7,0,0" Visibility="Collapsed"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="Проверка обновлений Flowseal" Style="{StaticResource PanelHeading}"/>
+                                    <CheckBox x:Name="FlowsealAutoCheck" Content="Проверять обновления при запуске .bat Flowseal"
+                                              Margin="0,9,0,0" ToolTip="Auto-Update Check в service.bat"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="ServiceSettingsHint" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Margin="0,2,0,8" AutomationProperties.LiveSetting="Polite"/>
+                        <WrapPanel>
+                            <Button x:Name="SaveServiceSettingsButton" Content="Применить" Style="{StaticResource PrimaryButton}"
+                                    IsEnabled="False" Margin="0,0,7,0"/>
+                            <Button x:Name="ReloadServiceSettingsButton" Content="Перечитать настройки" Style="{StaticResource ActionButton}"
+                                    ToolTip="Загрузить сохранённые значения из папки Zapret"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="UpdatesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Zapret Manager" Style="{StaticResource PanelHeading}"/>
+                                <TextBlock x:Name="AppVersionText" Style="{StaticResource Muted}" Margin="0,7,0,0"/>
+                                <TextBlock x:Name="AppUpdateStatus" Text="Обновления приложения ещё не проверялись."
+                                           Style="{StaticResource Muted}" Margin="0,3,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBox x:Name="AppUpdateDigest" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"
+                                         Background="Transparent" BorderThickness="0" Foreground="#576983" Padding="0"
+                                         Margin="0,6,0,0" AutomationProperties.Name="SHA-256 файла релиза"/>
+                                <WrapPanel Margin="0,11,0,0">
+                                    <Button x:Name="InstallAppUpdateButton" Content="Обновить и перезапустить"
+                                            Style="{StaticResource PrimaryButton}" Margin="0,0,7,5" Visibility="Collapsed"/>
+                                    <Button x:Name="CheckAppUpdateButton" Content="Проверить обновление Zapret Manager"
+                                            Style="{StaticResource ActionButton}" Margin="0,0,7,5"/>
+                                    <Button x:Name="AppReleaseButton" Content="Релизы GitHub" Style="{StaticResource ActionButton}" Margin="0,0,0,5"/>
+                                </WrapPanel>
+                                <CheckBox x:Name="AutoInstallAppUpdate" Content="Устанавливать обновления Zapret Manager при запуске"
+                                          IsEnabled="False" Margin="0,7,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <DockPanel LastChildFill="True" Margin="0,0,0,12">
+                            <Button x:Name="CheckUpdatesButton" DockPanel.Dock="Right" Content="Проверить обновления Zapret и TgWs Proxy"
+                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="12,0,0,0"/>
+                            <Button x:Name="ThirdPartyNoticesButton" DockPanel.Dock="Right" Content="Лицензии и исходники"
+                                    Style="{StaticResource ActionButton}" Visibility="Collapsed" Margin="12,0,0,0"/>
+                            <TextBlock x:Name="UpdatesSummary" Text="Релизы из официальных репозиториев Flowseal"
+                                       Style="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="zapret-discord-youtube" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock x:Name="ZapretInstalledText" Text="Установка проверяется…"
+                                               Style="{StaticResource Muted}" Margin="0,9,0,0"/>
+                                    <TextBlock x:Name="ZapretLatestText" Text="Релизы ещё не проверялись."
+                                               Style="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                    <CheckBox x:Name="AutoInstallZapretUpdate" Content="Обновлять Zapret при запуске"
+                                              IsEnabled="False" Margin="0,8,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Button x:Name="ZapretReleaseButton" Content="GitHub" Style="{StaticResource ActionButton}"
+                                            Visibility="Collapsed" Margin="0,0,7,0" AutomationProperties.Name="Релиз zapret на GitHub"/>
+                                    <Button x:Name="InstallZapretButton" Content="Установить" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,7,0"/>
+                                    <Button x:Name="RemoveZapretButton" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource Panel}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="TgWs Proxy" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock x:Name="TgInstalledText" Text="Установка проверяется…"
+                                               Style="{StaticResource Muted}" Margin="0,9,0,0"/>
+                                    <TextBlock x:Name="TgLatestText" Text="Релизы ещё не проверялись."
+                                               Style="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                    <CheckBox x:Name="AutoInstallTgUpdate" Content="Обновлять TgWs Proxy при запуске"
+                                              IsEnabled="False" Margin="0,8,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Button x:Name="TgReleaseButton" Content="GitHub" Style="{StaticResource ActionButton}"
+                                            Visibility="Collapsed" Margin="0,0,7,0" AutomationProperties.Name="Релиз TgWs Proxy на GitHub"/>
+                                    <Button x:Name="InstallTgButton" Content="Установить" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,7,0"/>
+                                    <Button x:Name="RemoveTgButton" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="VpnPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,2,0">
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="Встроенный VPN" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock x:Name="ManagedVpnDetails" Style="{StaticResource Muted}" Text="Выберите VPN-профиль." Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="ExternalVpnDetails" Style="{StaticResource Muted}" TextWrapping="Wrap"
+                                               Margin="0,4,0,0" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <Border x:Name="ManagedVpnPill" Grid.Column="1" Background="#E6EEF8" CornerRadius="5"
+                                        Padding="9,5" VerticalAlignment="Top">
+                                    <TextBlock x:Name="ManagedVpnStatus" Text="Отключён" Foreground="#385471" FontWeight="SemiBold"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <TextBlock Text="Добавить VPN-профиль" Style="{StaticResource PanelHeading}"/>
+                                <Grid Margin="0,9,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="0.8*"/>
+                                        <ColumnDefinition Width="1.7*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,10,0">
+                                        <Label Content="_Имя (необязательно)" Target="{Binding ElementName=VpnProfileName}" Padding="0,0,0,5" FontWeight="SemiBold"/>
+                                        <TextBox x:Name="VpnProfileName" MinHeight="36" Padding="8,5" MaxLength="80"
+                                                 VerticalContentAlignment="Center" AutomationProperties.Name="Имя VPN-профиля"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                        <Label Content="_Ссылка на сервер или подписку" Target="{Binding ElementName=VpnProfileLink}"
+                                               Padding="0,0,0,5" FontWeight="SemiBold"/>
+                                        <PasswordBox x:Name="VpnProfileLink" MinHeight="36" Padding="8,5" MaxLength="16384"
+                                                     VerticalContentAlignment="Center" AutomationProperties.Name="Ссылка VPN-профиля"/>
+                                    </StackPanel>
+                                    <Button x:Name="VpnAddButton" Grid.Column="2" Content="Добавить" Style="{StaticResource PrimaryButton}"
+                                            IsEnabled="False" VerticalAlignment="Bottom"/>
+                                </Grid>
+                                <DockPanel Margin="0,9,0,0">
+                                    <Button x:Name="VpnImportYamlButton" DockPanel.Dock="Right" Content="Импортировать YAML"
+                                            Style="{StaticResource ActionButton}" IsEnabled="False" VerticalAlignment="Center" Margin="12,0,0,0"
+                                            ToolTip="Импортировать серверы из файла Clash или Mihomo"/>
+                                    <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Center"
+                                               Text="Поддерживаются ссылки VLESS, VMess, Trojan, Shadowsocks, Hysteria2 и TUIC, HTTPS-подписки и YAML-файлы Clash/Mihomo."/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.95*"/>
+                                    <ColumnDefinition Width="1.05*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="Профили" Style="{StaticResource PanelHeading}"/>
+                                    <Grid Margin="0,8,0,0">
+                                        <ListBox x:Name="VpnProfileList" MinHeight="92" MaxHeight="168" SelectedValuePath="Id"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderBrush="#D9E3EF"
+                                                 AutomationProperties.Name="Сохранённые VPN-профили">
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                    <Setter Property="Padding" Value="8,5"/>
+                                                    <Setter Property="ContextMenu">
+                                                        <Setter.Value>
+                                                            <ContextMenu>
+                                                                <MenuItem Header="Переименовать…"/>
+                                                            </ContextMenu>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" Style="{StaticResource Muted}"
+                                                                   FontSize="11" Margin="6,0,0,0" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                        <TextBlock x:Name="VpnProfilesEmpty" Text="Здесь появятся добавленные профили." Style="{StaticResource Muted}"
+                                                   TextWrapping="Wrap" Margin="10" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="VpnCopyButton" Content="Копировать ссылку" Style="{StaticResource ActionButton}"
+                                                IsEnabled="False" Margin="0,0,6,5"/>
+                                        <Button x:Name="VpnRemoveButton" Content="Удалить" Style="{StaticResource DangerButton}"
+                                                IsEnabled="False" Margin="0,0,0,5"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                                <Border Grid.Column="1" BorderBrush="#DCE4F0" BorderThickness="1,0,0,0" Padding="12,0,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Сервер" Style="{StaticResource PanelHeading}"/>
+                                        <ComboBox x:Name="VpnServerPicker" MinHeight="36" Padding="8,4" Margin="0,8,0,0" SelectedValuePath="Id"
+                                                  AutomationProperties.Name="Сервер VPN" IsEnabled="False">
+                                            <ComboBox.ItemContainerStyle>
+                                                <Style TargetType="ComboBoxItem">
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                </Style>
+                                            </ComboBox.ItemContainerStyle>
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid ToolTip="{Binding Name}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock TextTrimming="CharacterEllipsis">
+                                                            <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Protocol, Mode=OneWay}" Foreground="#526580"/>
+                                                        </TextBlock>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Latency}" Margin="8,0,0,0"
+                                                                   FontWeight="SemiBold" Foreground="#245781"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <TextBlock x:Name="VpnServerHint" Text="Выберите профиль." Style="{StaticResource Muted}"
+                                                   TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                        <TextBlock x:Name="VpnLatencyText" Style="{StaticResource Muted}" FontWeight="SemiBold"
+                                                   Margin="0,5,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <Button x:Name="VpnRefreshButton" Content="Загрузить серверы" Style="{StaticResource ActionButton}"
+                                                    IsEnabled="False" Margin="0,0,6,5"/>
+                                            <Button x:Name="VpnPingButton" Content="Проверить через VPN" Style="{StaticResource ActionButton}"
+                                                    IsEnabled="False" Margin="0,0,6,5"
+                                                    ToolTip="Измерить время ответа HTTPS от cp.cloudflare.com через каждый VPN-сервер"/>
+                                            <Button x:Name="VpnConnectFastestButton" Content="Подключить самый быстрый" Style="{StaticResource PrimaryButton}"
+                                                    Visibility="Collapsed" IsEnabled="False" Padding="12,8" Margin="0,0,6,5"
+                                                    ToolTipService.ShowOnDisabled="True"/>
+                                            <Button x:Name="VpnConnectButton" Content="Подключить" Style="{StaticResource ActionButton}"
+                                                    IsEnabled="False" Margin="0,0,6,5" ToolTip="Подключить выбранный сервер"/>
+                                            <Button x:Name="VpnDisconnectButton" Content="Отключить" Style="{StaticResource ActionButton}"
+                                                    IsEnabled="False" Margin="0,0,0,5"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="DnsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <Border Style="{StaticResource Panel}" VerticalAlignment="Top">
+                        <StackPanel>
+                            <TextBlock Text="DNS для IPv4" Style="{StaticResource PanelHeading}"/>
+                            <TextBlock Text="Выберите сетевой адаптер и поставщика DNS." Style="{StaticResource Muted}" Margin="0,5,0,14"/>
+                            <Label Content="_Сетевой адаптер" Target="{Binding ElementName=DnsAdapterPicker}" Padding="0,0,0,5" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="DnsAdapterPicker" MinHeight="34" Padding="8,4" HorizontalAlignment="Stretch"
+                                      DisplayMemberPath="Name" SelectedValuePath="InterfaceIndex" AutomationProperties.Name="Сетевой адаптер"/>
+                            <TextBlock x:Name="DnsCurrentText" Text="Текущие адреса ещё не определены."
+                                       Style="{StaticResource Muted}" Margin="0,8,0,15"/>
+                            <UniformGrid Columns="2">
+                                <RadioButton x:Name="DnsGoogle" GroupName="DnsProvider" Tag="Google" Style="{StaticResource Provider}" AutomationProperties.Name="Google DNS">
+                                    <StackPanel>
+                                        <TextBlock Text="Google" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock x:Name="DnsGoogleAddresses" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="DnsCloudflare" GroupName="DnsProvider" Tag="Cloudflare" Style="{StaticResource Provider}" AutomationProperties.Name="Cloudflare DNS">
+                                    <StackPanel>
+                                        <TextBlock Text="Cloudflare" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock x:Name="DnsCloudflareAddresses" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="DnsYandex" GroupName="DnsProvider" Tag="Yandex" Style="{StaticResource Provider}" AutomationProperties.Name="Яндекс DNS">
+                                    <StackPanel>
+                                        <TextBlock Text="Яндекс" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock x:Name="DnsYandexAddresses" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="DnsAutomatic" GroupName="DnsProvider" Tag="Automatic" Style="{StaticResource Provider}" AutomationProperties.Name="Автоматический DNS">
+                                    <StackPanel>
+                                        <TextBlock Text="Автоматически" FontWeight="SemiBold" FontSize="14"/>
+                                        <TextBlock Text="От сети" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </UniformGrid>
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button x:Name="ApplyDnsButton" Content="Применить DNS" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,7,0"/>
+                                <Button x:Name="RefreshDnsButton" Content="Обновить адаптеры" Style="{StaticResource ActionButton}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+
+                <ScrollViewer x:Name="FaqPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <TextBlock Text="VPN" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
+                                <Expander Header="Как добавить ключ или подписку, если подключение не удаётся?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Во вкладке «VPN» вставьте ссылку целиком и нажмите «Добавить». Для HTTPS-подписки выберите профиль, нажмите «Загрузить серверы», выберите сервер и нажмите «Подключить». Если список пуст, проверьте срок действия подписки. Менеджер читает списки ссылок в обычном тексте и в Base64."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как подключить VPN из YAML-файла?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Нажмите «Импортировать YAML» и выберите файл Clash/Mihomo. Менеджер читает серверы из раздела proxies. Если в файле указаны только внешние proxy-providers, попросите у поставщика конфигурацию со списком серверов."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как выбрать самый быстрый сервер и что означают миллисекунды?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Выберите профиль и нажмите «Проверить через VPN». Менеджер один раз запрашивает тестовую страницу Cloudflare через каждый сервер и измеряет время до первого байта ответа. Список сортируется по задержке. Когда встроенный VPN отключён, нажмите «Подключить самый быстрый»."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <TextBlock Text="Zapret и стратегии" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
+                                <Expander Header="Discord, картинки или YouTube не загружаются. Как выбрать стратегию?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Отключите VPN. Во вкладке «Тесты» нажмите «Проверить стратегии…» и отметьте нужные варианты. Смотрите результат в столбце нужного сервиса. Для картинок это «Изображения Discord». Выберите подходящую строку и нажмите «Включить профиль»."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Что делает «Автоподбор и генерация»?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Менеджер проверяет видео YouTube в отдельном окне браузера. Для проверки голоса подключитесь к звонку Discord и отметьте, слышите ли вы друг друга. Если видео и голос заработали на разных стратегиях, менеджер попробует объединить их совместимые правила и перепроверит результат. Подробности откроются по кнопке «Итоги подбора»."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как остановить проверку стратегий?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Нажмите «Остановить тест» и дождитесь завершения. При проверке нескольких стратегий менеджер сохраняет завершённые замеры и возвращает службу в состояние, в котором она была до теста."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как добавить свою стратегию или изменить список доменов?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Во вкладке «Тесты» нажмите «Импортировать .bat» и выберите стратегию для winws 1.x. Она появится в списке профилей. Для правки существующего .txt нажмите «Редактор lists», выберите файл и сохраните изменения."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Где найти Game Filter, IPSet и проверку обновлений из service.bat?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Откройте «Настройки Zapret». Game Filter задаёт протоколы и, в поддерживаемых версиях, порты. В IPSet Filter можно выбрать все адреса (any), адреса из списка (loaded) или ни одного адреса (none). Флажок проверки обновлений относится к запуску .bat Flowseal. Нажмите «Применить», чтобы сохранить настройки."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Почему с Zapret открывается YouTube, а другой сайт недоступен?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Стратегия может охватывать только определённые домены. Для другого сайта выберите подходящую стратегию и проверьте его отдельно. Если доступ ограничен самим сервисом по стране, как бывает с ChatGPT, нужен VPN с сервером в поддерживаемом регионе. При включении Zapret ваш внешний IP-адрес сохраняется."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <TextBlock Text="TgWs Proxy и Telegram" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
+                                <Expander Header="Как подключить прокси? Подойдёт ли Telegram Web?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Запустите TgWs Proxy на главной, нажмите «Скопировать ссылку» и откройте ссылку в Telegram Desktop на этом компьютере. Подтвердите подключение в Telegram. TgWs Proxy не работает в веб-версии Telegram."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="В Telegram не загружаются фото, видео или файлы. Что проверить?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Убедитесь, что TgWs Proxy запущен, а в Telegram Desktop выбран прокси по ссылке из менеджера. Перезапустите прокси и повторите загрузку. Если используете VPN, проверьте загрузку через него с выключенным прокси в Telegram."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}">
+                            <StackPanel>
+                                <TextBlock Text="Менеджер и Windows" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
+                                <Expander Header="Как установить компоненты и включить автообновления?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Откройте «Обновления» и нажмите «Установить» у Zapret или TgWs Proxy. Здесь же можно отдельно включить автоустановку при запуске для менеджера, Zapret и TgWs Proxy. Чтобы вручную установить доступную версию самого менеджера, нажмите «Обновить и перезапустить»."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Почему появляется предупреждение о VPN?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="При активном VPN Zapret и TgWs Proxy могут работать нестабильно. С главной можно остановить работающие компоненты. Перед тестированием стратегий отключите VPN, чтобы проверить доступ с обычного подключения."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Почему Windows запрашивает разрешение администратора?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Для переключения службы Zapret, подключения встроенного VPN и смены DNS нужен административный помощник. Менеджер запрашивает разрешение при запуске. Если вы его пропустили, закройте приложение, откройте его снова и подтвердите запрос Windows."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как вернуть автоматический DNS?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Во вкладке «DNS» выберите тот же сетевой адаптер, для которого меняли адреса. Выберите «Автоматически» и нажмите «Применить DNS». Адаптер снова получит адреса DNS для IPv4 из настроек сети."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+
+            <Grid Grid.Row="3" Margin="2,10,2,0" MinHeight="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" Text="Читаю состояние компонентов…" Foreground="#526580"
+                           TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                <ProgressBar x:Name="BusyProgress" Grid.Column="1" IsIndeterminate="True" Visibility="Collapsed"
+                             Width="118" Height="4" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#235AC8"/>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

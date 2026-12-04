@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zapret Manager для Mac</title>
+  <link rel="icon" href="logo.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="logo.png" width="52" height="52" alt="">
+      <div>
+        <h1>Zapret Manager</h1>
+        <p>macOS</p>
+      </div>
+      <button type="button" id="quit" class="secondary" disabled>Завершить работу</button>
+    </header>
+
+    <div id="status" role="status" aria-live="polite" hidden></div>
+    <div id="update-available" role="status" aria-live="polite" hidden>
+      <a id="update-available-link" href="#updates"></a>
+    </div>
+
+    <div class="cards">
+      <section class="card" id="zapret" aria-labelledby="zapret-title">
+        <div class="card-head">
+          <h2 id="zapret-title">Zapret</h2>
+          <span class="state" data-state>Проверка…</span>
+        </div>
+        <p class="description">Локальный SOCKS5-прокси на базе tpws.</p>
+        <p class="address" data-address>127.0.0.1:16888</p>
+        <p class="detail" data-detail hidden></p>
+        <div class="actions">
+          <button type="button" data-toggle disabled>Запустить Zapret</button>
+          <button type="button" data-copy class="secondary">Скопировать адрес</button>
+        </div>
+        <details>
+          <summary>Как направить трафик через Zapret</summary>
+          <p>В приложении с поддержкой SOCKS5 укажите сервер <code>127.0.0.1</code> и порт <code>16888</code>. Для приложений, которые используют настройки macOS, откройте «Системные настройки → Сеть», выберите сеть и перейдите в «Подробнее → Прокси → SOCKS». Добавьте <code>127.0.0.1</code> в список исключений, чтобы панель открывалась напрямую. Перед остановкой Zapret отключите SOCKS там же.</p>
+          <a href="https://support.apple.com/en-euro/guide/mac-help/-mchlp2591/mac" target="_blank" rel="noopener noreferrer">Настройки прокси на Mac</a>
+        </details>
+      </section>
+
+      <section class="card" id="tgws" aria-labelledby="tgws-title">
+        <div class="card-head">
+          <h2 id="tgws-title">TgWs Proxy</h2>
+          <span class="state" data-state>Проверка…</span>
+        </div>
+        <p class="description">Локальный прокси Flowseal для Telegram Desktop.</p>
+        <p class="address" data-address>Ссылка появится после запуска</p>
+        <p class="detail" data-detail hidden></p>
+        <div class="actions">
+          <button type="button" data-toggle disabled>Запустить TgWs Proxy</button>
+          <a data-telegram class="secondary button" hidden>Открыть в Telegram</a>
+          <button type="button" data-copy class="secondary" hidden>Скопировать ссылку</button>
+        </div>
+        <p class="note">После запуска подтвердите подключение в Telegram. Настройки TgWs доступны в строке меню Mac.</p>
+      </section>
+    </div>
+    <section class="card updates" id="updates" aria-labelledby="updates-title">
+      <div class="card-head">
+        <h2 id="updates-title">Обновления</h2>
+        <button type="button" id="check-update" class="secondary" disabled>Проверить обновление Zapret Manager</button>
+      </div>
+      <p class="description installed-version">Установлена версия <strong id="installed-version">—</strong></p>
+      <p id="update-status" role="status" aria-live="polite" hidden></p>
+      <div id="update-release" hidden>
+        <p class="checksum">SHA‑256 архива <code id="update-checksum"></code></p>
+        <a id="update-link" class="button" target="_blank" rel="noopener noreferrer">Открыть релиз на GitHub</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
