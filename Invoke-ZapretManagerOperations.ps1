@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('StartZapret', 'StopZapret', 'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth',
+    [ValidateSet('StartZapret', 'StopZapret', 'StopZapretForExternalVpn', 'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth',
         'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallZapret2', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy',
         'RemoveZapret', 'RemoveTgWsProxy', 'SetDns', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine',
         'VpnRefresh', 'VpnConnect', 'VpnDisconnect', 'VpnPing')]
@@ -36,6 +36,7 @@ Import-Module (Join-Path $PSScriptRoot 'ZapretManager.WorkerFiles.psm1') -ErrorA
 $ResultPath = Initialize-ZapretWorkerResultPath -ResultPath $ResultPath -ReaderSid $ResultReaderSid
 
 $lock = $null
+$machineLock = $null
 $locked = $false
 $outcome = @{ Success = $true; Error = $null; Message = $null }
 try {
@@ -44,7 +45,7 @@ try {
         'VpnRefresh', 'VpnPing') {
         throw 'Это действие выполняется из обычного запуска Zapret Manager.'
     }
-    if ($Action -in 'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'InstallZapret2', 'AutoUpdateZapret',
+    if ($Action -in 'StartZapret', 'StopZapret', 'StopZapretForExternalVpn', 'StopBoth', 'InstallZapret', 'InstallZapret2', 'AutoUpdateZapret',
         'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine') {
         if (-not $elevated) {
             throw 'Для этого действия нужны права администратора Windows.'
@@ -53,7 +54,11 @@ try {
     if ($Action -notin 'CheckUpdates', 'CheckAppUpdate', 'VpnPing') {
         $lock = [Threading.Mutex]::new($false, 'Local\ZapretManagerAction')
         try { $locked = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (-not $locked) { throw 'Zapret Manager уже выполняет другое действие.' }
+        if (-not $locked) { throw [TimeoutException]::new('Zapret Manager уже выполняет другое действие.') }
+        if ($elevated) { $machineLock = Enter-ZapretMachineAction }
+    }
+    if ($Action -in 'StartZapret', 'SelectZapretEngine', 'VpnConnect', 'StopZapretForExternalVpn') {
+        Import-Module (Join-Path $PSScriptRoot 'ZapretManager.ModeSwitch.psm1') -ErrorAction Stop
     }
     switch ($Action) {
         'InstallZapret2' {
@@ -64,12 +69,22 @@ try {
         'SelectZapretEngine' {
             if (-not $Engine) { throw 'Выберите движок Zapret.' }
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Service.psm1') -ErrorAction Stop
-            Select-ZapretEngine -Engine $Engine | Out-Null
+            $state = Get-ZapretState
+            $changing = $state.Engine -ne $Engine -or ($Engine -eq 'Zapret2' -and $state.LegacyZapret2Selected)
+            $switched = $false
+            if ($state.Running -and $changing) {
+                $switched = Invoke-ZapretWithVpnStopped { Select-ZapretEngine -Engine $Engine }
+            } else { Select-ZapretEngine -Engine $Engine | Out-Null }
             $outcome.Message = if ($Engine -eq 'Zapret2') { 'Выбран Zapret 2.' } else { 'Выбран классический Zapret.' }
+            if ($switched) { $outcome.Message += ' Встроенный VPN отключён.' }
         }
         'StartZapret' {
-            Start-ManagedZapret
-            $outcome.Message = 'Zapret включён.'
+            $switched = Invoke-ZapretWithVpnStopped { Start-ManagedZapret }
+            $outcome.Message = if ($switched) { 'Встроенный VPN отключён. Zapret включён.' } else { 'Zapret включён.' }
+        }
+        'StopZapretForExternalVpn' {
+            $stopped = Stop-ZapretForExternalVpn
+            $outcome.Message = if ($stopped) { 'Подключён внешний VPN. Служба Zapret остановлена.' } else { 'Состояние VPN и Zapret обновлено.' }
         }
         'StopZapret' {
             Stop-ManagedZapret
@@ -105,7 +120,6 @@ try {
             } else { 'Новой версии Zapret Manager для Windows нет.' }
         }
         'SetZapretServiceSettings' {
-            if ((Get-ZapretState).Engine -eq 'Zapret2') { throw 'Настройки service.bat доступны для классического Zapret.' }
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.ServiceSettings.psm1') -ErrorAction Stop
             $text = Read-ZapretWorkerRequestText -WorkerRoot $PSScriptRoot
             if ([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 32768 -or -not $text.TrimStart().StartsWith('{')) {
@@ -114,6 +128,7 @@ try {
             $settings = ConvertFrom-Json -InputObject $text -ErrorAction Stop
             $values = @{}
             $fields = @('GameMode', 'TcpPorts', 'UdpPorts', 'IpSetMode', 'ExpectedRevision', 'AutoUpdateCheck')
+            if ($settings.PSObject.Properties['YoutubeWsMode']) { $fields += 'YoutubeWsMode' }
             if (@($settings.PSObject.Properties).Count -ne $fields.Count) { throw 'Неполный или неизвестный набор настроек Zapret.' }
             foreach ($field in $fields) {
                 $item = $settings.PSObject.Properties[$field]
@@ -144,14 +159,14 @@ try {
                 else { 'Скачиваю официальный релиз и сверяю SHA-256…' }
             Set-Content -LiteralPath "$ResultPath.progress" -Encoding UTF8 -Value $message
             Install-ZapretManagerRelease -Product $product -Tag $Tag
-            $installed = (Get-ZapretManagerHomeState).$product
+            $installed = (Get-ZapretManagerHomeState).Packages.$product
             $outcome.Message = "$product $($installed.Version) установлен."
         }
         { $_ -in 'AutoUpdateZapret', 'AutoUpdateTgWsProxy' } {
             $product = if ($Action -eq 'AutoUpdateZapret') { 'Zapret' } else { 'TgWsProxy' }
             Set-Content -LiteralPath "$ResultPath.progress" -Encoding UTF8 -Value "Обновляю $product. Проверяю SHA-256 файла…"
             if (Install-ZapretManagerRelease -Product $product -Tag $Tag -Automatic) {
-                $installed = (Get-ZapretManagerHomeState).$product
+                $installed = (Get-ZapretManagerHomeState).Packages.$product
                 $outcome.Message = "$product обновлён до версии $($installed.Version)."
             } else {
                 $outcome.Message = "Для $product нет подходящего автоматического обновления."
@@ -228,8 +243,10 @@ try {
                 $server = $resolved.Servers[0]
             }
             if ($null -eq $server) { throw 'Выбранный VPN-сервер не найден.' }
-            Start-ZapretManagedVpn -ProfileId $VpnProfileId -ServerId $server.Id -ServerName $server.Name -Outbound $server.Outbound | Out-Null
-            $outcome.Message = 'VPN-туннель запущен.'
+            $switched = Invoke-VpnWithZapretStopped {
+                Start-ZapretManagedVpn -ProfileId $VpnProfileId -ServerId $server.Id -ServerName $server.Name -Outbound $server.Outbound
+            }
+            $outcome.Message = if ($switched) { 'Zapret остановлен. VPN-туннель запущен.' } else { 'VPN-туннель запущен.' }
         }
         'VpnDisconnect' {
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnEngine.psm1') -ErrorAction Stop
@@ -238,8 +255,13 @@ try {
         }
     }
 } catch {
-    $outcome = @{ Success = $false; Message = $null; Error = $_.Exception.GetBaseException().Message }
+    $problem = $_.Exception.GetBaseException()
+    $outcome = @{ Success = $false; Message = $null; Error = $problem.Message }
+    if ($Action -eq 'StopZapretForExternalVpn' -and -not $machineLock -and $problem -is [TimeoutException]) {
+        $outcome.RetryExternalVpnStop = $true
+    }
 } finally {
+    if ($machineLock) { $machineLock.ReleaseMutex(); $machineLock.Dispose() }
     if ($locked) { $lock.ReleaseMutex() }
     if ($null -ne $lock) { $lock.Dispose() }
     $json = $outcome | ConvertTo-Json -Depth 5 -Compress

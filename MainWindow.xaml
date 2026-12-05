@@ -1066,7 +1066,20 @@
                                                Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <Border x:Name="YoutubeWsPanel" Style="{StaticResource Panel}" Margin="0,0,0,12" Visibility="Collapsed">
+                                <StackPanel>
+                                    <Label Content="_YouTube WS" Target="{Binding ElementName=YoutubeWsModePicker}" Padding="0,0,0,6" FontWeight="SemiBold" FontSize="17"/>
+                                    <ComboBox x:Name="YoutubeWsModePicker" SelectedValuePath="Tag" MinHeight="34" Padding="8,4">
+                                        <ComboBoxItem Tag="disabled" Content="Выключен"/>
+                                        <ComboBoxItem Tag="ws-disorder" Content="ws-disorder (по умолчанию)"/>
+                                        <ComboBoxItem Tag="ws-disorder2" Content="ws-disorder2"/>
+                                        <ComboBoxItem Tag="ws-fake" Content="ws-fake"/>
+                                    </ComboBox>
+                                    <TextBlock Text="Дополнительное правило для загрузки видео с googlevideo.com в стратегиях Flowseal."
+                                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="FlowsealAutoCheckPanel" Style="{StaticResource Panel}" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Text="Проверка обновлений Flowseal" Style="{StaticResource PanelHeading}"/>
                                     <CheckBox x:Name="FlowsealAutoCheck" Content="Проверять обновления при запуске .bat Flowseal"
@@ -1123,12 +1136,12 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,14,0">
-                                    <TextBlock Text="zapret-discord-youtube" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock Text="Zapret 1 · классический" Style="{StaticResource PanelHeading}"/>
                                     <TextBlock x:Name="ZapretInstalledText" Text="Установка проверяется…"
                                                Style="{StaticResource Muted}" Margin="0,9,0,0"/>
                                     <TextBlock x:Name="ZapretLatestText" Text="Релизы ещё не проверялись."
                                                Style="{StaticResource Muted}" Margin="0,3,0,0"/>
-                                    <CheckBox x:Name="AutoInstallZapretUpdate" Content="Обновлять Zapret при запуске"
+                                    <CheckBox x:Name="AutoInstallZapretUpdate" Content="Обновлять Zapret 1 при запуске"
                                               IsEnabled="False" Margin="0,8,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
@@ -1333,6 +1346,32 @@
                                 </Border>
                             </Grid>
                         </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,11,0,0">
+                            <Expander Header="Маршрутизация приложений" Style="{StaticResource FaqQuestion}">
+                                <StackPanel x:Name="VpnRoutingEditor" Margin="0,8,0,0">
+                                    <Label Content="_Приложения через VPN" Target="{Binding ElementName=VpnRoutingMode}" Padding="0,0,0,4" FontWeight="SemiBold"/>
+                                    <ComboBox x:Name="VpnRoutingMode" SelectedValuePath="Tag" MinHeight="34" Padding="6,4">
+                                        <ComboBoxItem Tag="All" Content="Все приложения"/>
+                                        <ComboBoxItem Tag="Include" Content="Только выбранные приложения (белый список)"/>
+                                        <ComboBoxItem Tag="Exclude" Content="Все, кроме выбранных (чёрный список)"/>
+                                    </ComboBox>
+                                    <StackPanel x:Name="VpnRoutingPathsPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                        <ListBox x:Name="VpnRoutingPaths" MinHeight="46" MaxHeight="130" SelectionMode="Extended"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Пути приложений"/>
+                                        <WrapPanel Margin="0,5,0,0">
+                                            <Button x:Name="VpnRoutingAdd" Content="Добавить EXE…" Style="{StaticResource ActionButton}" Margin="0,0,6,0"/>
+                                            <Button x:Name="VpnRoutingRemove" Content="Убрать из списка" Style="{StaticResource ActionButton}" IsEnabled="False"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                               Text="Настройка общая для всех профилей. Изменения вступят в силу при следующем подключении VPN."/>
+                                    <WrapPanel Margin="0,6,0,0">
+                                        <Button x:Name="VpnRoutingSave" Content="Сохранить" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                                        <Button x:Name="VpnRoutingReload" Content="Загрузить сохранённые" Style="{StaticResource ActionButton}"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -1395,6 +1434,10 @@
                                     <TextBlock Text="Нажмите «Импортировать YAML» и выберите файл Clash/Mihomo. Менеджер читает серверы из раздела proxies. Если в файле указаны только внешние proxy-providers, попросите у поставщика конфигурацию со списком серверов."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
+                                <Expander Header="Как пустить через VPN только отдельные приложения?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Откройте «VPN → Маршрутизация приложений». В белый список добавьте EXE приложений, которым нужен VPN. В чёрный — тех, которые должны выходить напрямую. Сохраните настройки и переподключите VPN. Списки общие для всех профилей. Если приложение подключается через отдельный процесс, добавьте его EXE тоже. Системные DNS-запросы и соединения, для которых Windows не определила процесс, идут через VPN."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
                                 <Expander Header="Как выбрать самый быстрый сервер и что означают миллисекунды?" Style="{StaticResource FaqQuestion}">
                                     <TextBlock Text="Выберите профиль и нажмите «Проверить через VPN». Менеджер один раз запрашивает тестовую страницу Cloudflare через каждый сервер и измеряет время до первого байта ответа. Список сортируется по задержке. Когда встроенный VPN отключён, нажмите «Подключить самый быстрый»."
                                                Style="{StaticResource FaqAnswer}"/>
@@ -1404,6 +1447,10 @@
                         <Border Style="{StaticResource Panel}" Margin="0,0,0,11">
                             <StackPanel>
                                 <TextBlock Text="Zapret и стратегии" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
+                                <Expander Header="Чем отличаются Zapret 1 и Zapret 2?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Классический Zapret 1 использует winws.exe и стратегии Flowseal 1.x. Zapret 2 использует winws2.exe, библиотеки Lua и стратегии Flowseal 2.x. У каждого движка своя папка, списки и набор совместимых стратегий. Во вкладке «Обновления» видно, какой пакет установлен, а во вкладке «Тесты» можно выбрать движок и проверить его на своём подключении."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
                                 <Expander Header="Discord, картинки или YouTube не загружаются. Как выбрать стратегию?" Style="{StaticResource FaqQuestion}">
                                     <TextBlock Text="Отключите VPN. Во вкладке «Тесты» нажмите «Проверить стратегии…» и отметьте нужные варианты. Смотрите результат в столбце нужного сервиса. Для картинок это «Изображения Discord». Выберите подходящую строку и нажмите «Включить профиль»."
                                                Style="{StaticResource FaqAnswer}"/>
@@ -1420,8 +1467,8 @@
                                     <TextBlock Text="Во вкладке «Обновления» установите Zapret 2. В комплекте есть 24 стратегии Flowseal со списками и Lua-библиотеками. Они сразу появятся в «Тесты → Zapret 2». Во вкладке «Тесты» выберите движок и нажмите «Импортировать стратегию». Для обоих движков подходят совместимые .bat и .cmd, для Zapret 2 также можно импортировать файл аргументов .txt или .conf. Профили и результаты каждого движка хранятся отдельно. Через «Редактор lists» можно изменить списки выбранного движка."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
-                                <Expander Header="Где найти Game Filter, IPSet и проверку обновлений из service.bat?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Откройте «Настройки Zapret». Game Filter задаёт протоколы и, в поддерживаемых версиях, порты. В IPSet Filter можно выбрать все адреса (any), адреса из списка (loaded) или ни одного адреса (none). Флажок проверки обновлений относится к запуску .bat Flowseal. Нажмите «Применить», чтобы сохранить настройки."
+                                <Expander Header="Какие настройки доступны у каждого движка?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Выберите движок в «Тестах», затем откройте «Настройки Zapret». Для обоих движков доступны игровые порты TCP/UDP и IPSet (все адреса, сохранённый список или выключено). Для Zapret 2 также можно выбрать режим YouTube WS для загрузки видео. У Zapret 1 есть флажок проверки обновлений при запуске скриптов Flowseal. Нажмите «Применить», чтобы сохранить настройки выбранного движка."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Почему с Zapret открывается YouTube, а другой сайт недоступен?" Style="{StaticResource FaqQuestion}">
@@ -1447,11 +1494,11 @@
                             <StackPanel>
                                 <TextBlock Text="Менеджер и Windows" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
                                 <Expander Header="Как установить компоненты и включить автообновления?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Откройте «Обновления» и нажмите «Установить» у Zapret или TgWs Proxy. Здесь же можно отдельно включить автоустановку при запуске для менеджера, Zapret и TgWs Proxy. Чтобы вручную установить доступную версию самого менеджера, нажмите «Обновить и перезапустить»."
+                                    <TextBlock Text="Во вкладке «Обновления» у каждого пакета своя карточка. «Zapret 1 · классический» устанавливает Flowseal 1.x, «Zapret 2» — комплект Flowseal 2.x из EXE менеджера. Пакеты могут стоять рядом. Для менеджера, Zapret 1 и TgWs Proxy здесь же можно включить автообновление. Выбор работающего движка находится во вкладке «Тесты»."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
-                                <Expander Header="Почему появляется предупреждение о VPN?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="При активном VPN Zapret и TgWs Proxy могут работать нестабильно. С главной можно остановить работающие компоненты. Перед тестированием стратегий отключите VPN, чтобы проверить доступ с обычного подключения."
+                                <Expander Header="Что произойдёт с Zapret, если включить VPN?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="При подключении VPN из менеджера останавливается активный Zapret 1 или Zapret 2. При включении Zapret менеджер отключает свой VPN. Если подключение открыто сторонним клиентом, отключите его в том клиенте. Если Windows распознаёт внешний VPN, открытый менеджер с подключённым помощником остановит работающую службу Zapret. TgWs управляется отдельно. Перед тестом стратегий отключите VPN, чтобы измерить доступ через своего провайдера."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Почему Windows запрашивает разрешение администратора?" Style="{StaticResource FaqQuestion}">

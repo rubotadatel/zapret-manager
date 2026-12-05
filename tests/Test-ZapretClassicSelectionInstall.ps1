@@ -30,32 +30,41 @@ try {
             $script:classicFixture.Validations++
             Read-ZapretProfileArguments $root $profile
         }
+        function script:Get-ZapretStandaloneProcess { }
+        function script:Set-ItemProperty {
+            param($LiteralPath, $Name, $Value)
+            if ($Name -cne 'ZapretManager.Zapret1.Path' -or $Value -notlike ($script:classicFixture.ProgramFiles + '\*')) { throw 'Unexpected registry write' }
+            $script:classicFixture.State.Zapret1Path = $Value
+            $script:classicFixture.State.Zapret1Version = '1.10.4'
+        }
         function script:Set-ZapretServiceRunning { throw 'Unexpected SCM call' }
         function script:Set-ZapretServiceCommand { throw 'Unexpected SCM call' }
         function script:Set-ZapretProfileLabel { throw 'Unexpected SCM call' }
         function script:Unregister-ZapretService { throw 'Unexpected SCM call' }
         function script:Register-ZapretService { throw 'Unexpected SCM call' }
         function script:Stop-ManagedZapret { throw 'Unexpected stop' }
-        function script:Move-ZapretPackageToArchive { throw 'Unexpected archive operation' }
+        function script:Move-ZapretPackageToArchive {
+            param($Path)
+            if ($Path -cne $script:classicFixture.State.Zapret1Path) { throw 'Archived the wrong package' }
+            $script:classicFixture.Archived = $Path
+        }
         function script:Save-FlowsealArchive { throw 'Unexpected network download' }
     } $fixture
     foreach ($engine in 'Zapret2','Zapret1') {
         $fixture.ProgramFiles = [IO.Directory]::CreateDirectory((Join-Path $testDir.FullName ("Program Files $engine"))).FullName
-        $fixture.State = [pscustomobject]@{ Engine=$engine; InstallPath=$null; Version=$null; ActiveProfile=$null; ServiceCommand=$null; Running=$false }
+        $fixture.State = [pscustomobject]@{ Engine=$engine; InstallPath=$null; Version=$null; Zapret1Path=$null; Zapret1Version=$null; ActiveProfile=$null; ServiceCommand=$null; Running=$false }
         if ($engine -eq 'Zapret2') {
             $fixture.State.InstallPath=$v2
             $fixture.State.Version='1.0.8'
             $fixture.State.ActiveProfile='v2-only.bat'
             $fixture.State.ServiceCommand='active zapret2 fixture'
             $fixture.State.Running=$true
-            foreach ($guarded in @(
-                { Install-ZapretManagerRelease -Product Zapret -Tag $release.Tag }
-                { Remove-ManagedZapret }
-            )) {
-                try { & $guarded; throw 'Expected Flowseal guard' }
-                catch { if ($_.Exception.Message -notlike '*Flowseal*классический Zapret*') { throw } }
-            }
-            Assert (@(Get-ChildItem -LiteralPath $fixture.ProgramFiles -Force).Count -eq 0) 'Guarded Flowseal action staged files'
+            Remove-ManagedZapret
+            Install-ZapretManagerRelease -Product Zapret -Tag $release.Tag
+            Assert ($fixture.State.Zapret1Version -ceq $release.Version) 'Classic card did not stage the 1.x release'
+            Install-ZapretManagerRelease -Product Zapret -Tag $release.Tag
+            Remove-ManagedZapret
+            Assert ($fixture.Archived -ceq $fixture.State.Zapret1Path -and $fixture.State.Running -and $fixture.State.InstallPath -ceq $v2) 'Removal affected the selected engine'
         }
         $expected=Join-Path $fixture.ProgramFiles ('zapret-discord-youtube-' + $release.Version)
         $result=@(Install-ZapretClassicForSelection)
@@ -74,4 +83,4 @@ try {
         Remove-Item -LiteralPath $testDir.FullName -Force -Recurse
     }
 }
-'Bundled classic staging from zapret2 and first use, output path and Flowseal operation guards passed.'
+'Bundled classic staging from zapret2 and first use, output path and independent classic installation, retry and removal passed.'

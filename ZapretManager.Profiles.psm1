@@ -152,6 +152,14 @@ function ConvertTo-ZapretPortRanges {
     $ports
 }
 
+function Get-ZapretIpSetMode {
+    param([byte[]]$Bytes)
+
+    if (-not $Bytes -or $Bytes.Length -eq 0) { return 'any' }
+    if ([Text.Encoding]::ASCII.GetString($Bytes).Contains('203.0.113.113/32')) { return 'none' }
+    'loaded'
+}
+
 function Get-ZapretGameFilter {
     param([string]$InstallPath)
 
@@ -389,7 +397,7 @@ function Get-FlowsealBlobArguments {
     }
 }
 
-function Get-FlowsealYoutubeWs {
+function Get-ZapretYoutubeWsMode {
     param([string]$Root)
 
     $file = Join-Path $Root 'utils\youtube_ws.enabled'
@@ -402,6 +410,14 @@ function Get-FlowsealYoutubeWs {
             if ($line -match '^mode=([a-z][a-z0-9-]*)$') { $mode = $Matches[1] }
         }
     }
+    if ($mode -in 'ws-fake','ws-disorder','ws-disorder2') { return $mode.ToLowerInvariant() }
+    'disabled'
+}
+
+function Get-FlowsealYoutubeWs {
+    param([string]$Root)
+
+    $mode = Get-ZapretYoutubeWsMode $Root
     $rules = @{
         'ws-fake' = '--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero'
         'ws-disorder' = '--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero'
@@ -540,4 +556,4 @@ function ConvertTo-ZapretImportedProfile {
     "@exit /b" + [Environment]::NewLine + "$exe $command" + [Environment]::NewLine
 }
 
-Export-ModuleMember -Function Get-ZapretProfileFiles, Get-ZapretProfileEngine, Read-ZapretProfileArguments, ConvertTo-ZapretImportedProfile, Get-ZapretGameFilter, ConvertTo-ZapretPortRanges
+Export-ModuleMember -Function Get-ZapretProfileFiles, Get-ZapretProfileEngine, Read-ZapretProfileArguments, ConvertTo-ZapretImportedProfile, Get-ZapretGameFilter, Get-ZapretIpSetMode, Get-ZapretYoutubeWsMode, ConvertTo-ZapretPortRanges

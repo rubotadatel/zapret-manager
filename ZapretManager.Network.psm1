@@ -18,6 +18,7 @@ function Get-ZapretVpnState {
     $adapters = @{}
     $excludedIndexes = [Collections.Generic.HashSet[int]]::new()
     $routes = @()
+    $inspectionFailed = $false
     try {
         foreach ($adapter in (Get-NetAdapter -IncludeHidden -ErrorAction Stop)) {
             if ($ExcludeInterfaceName -and [string]::Equals(
@@ -31,10 +32,13 @@ function Get-ZapretVpnState {
         }
         if ($adapters.Count) {
             $prefixes = @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1', '::/0', '::/1', '8000::/1')
-            $routes = @(Get-NetRoute -DestinationPrefix $prefixes -ErrorAction SilentlyContinue |
+            $routeErrors = @()
+            $routes = @(Get-NetRoute -DestinationPrefix $prefixes -ErrorAction SilentlyContinue -ErrorVariable +routeErrors |
                 Where-Object { -not $excludedIndexes.Contains([int]$_.InterfaceIndex) })
+            if ($routeErrors | Where-Object { $_.CategoryInfo.Category -ne 'ObjectNotFound' }) { $inspectionFailed = $true }
         }
     } catch {
+        $inspectionFailed = $true
         Write-Verbose "Could not inspect tunnel routes. $($_.Exception.Message)"
     }
 
@@ -53,8 +57,8 @@ function Get-ZapretVpnState {
     # Windows native VPN connections can intentionally leave the default route on Ethernet or Wi-Fi.
     if (Get-Command Get-VpnConnection -ErrorAction SilentlyContinue) {
         try {
-            $connection = @(Get-VpnConnection -ErrorAction SilentlyContinue) +
-                @(Get-VpnConnection -AllUserConnection -ErrorAction SilentlyContinue) |
+            $connection = @(Get-VpnConnection -ErrorAction Stop) +
+                @(Get-VpnConnection -AllUserConnection -ErrorAction Stop) |
                 Where-Object {
                     $_.ConnectionStatus -eq 'Connected' -and (-not $ExcludeInterfaceName -or -not [string]::Equals(
                         $_.Name, $ExcludeInterfaceName, [StringComparison]::OrdinalIgnoreCase))
@@ -63,10 +67,12 @@ function Get-ZapretVpnState {
                 return [pscustomobject]@{ Connected = $true; Name = $connection.Name; InterfaceIndex = $null }
             }
         } catch {
+            $inspectionFailed = $true
             Write-Verbose "Could not inspect Windows VPN connections. $($_.Exception.Message)"
         }
     }
 
+    if ($inspectionFailed) { throw 'Windows не смогла проверить VPN-подключения. Повторите попытку после восстановления сетевых служб.' }
     [pscustomobject]@{ Connected = $false; Name = ''; InterfaceIndex = $null }
 }
 

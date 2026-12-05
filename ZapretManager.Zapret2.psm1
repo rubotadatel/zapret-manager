@@ -1,5 +1,6 @@
 ﻿Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Offline.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Profiles.psm1') -ErrorAction Stop
 
 $script:version = '2.0.0'
 $script:archiveHash = 'ad02953143b6ac5cafff38062370626992e277b64f562d6c6e913e60496a9d80'
@@ -75,7 +76,18 @@ function Get-Zapret2RepairItems {
     foreach ($relative in $items) {
         $path = Join-Path $Directory $relative
         try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop }
-        catch [Management.Automation.ItemNotFoundException] { $relative; continue }
+        catch [Management.Automation.ItemNotFoundException] {
+            # Flowseal moves the saved IP set into the active list in "loaded" mode.
+            if ($IncludeDefaults -and -not $VerifyArchive -and $relative -eq 'lists\ipset-all.txt.backup') {
+                $active = Get-Item -LiteralPath (Join-Path $Directory 'lists\ipset-all.txt') -Force -ErrorAction SilentlyContinue
+                if ($active -is [IO.FileInfo] -and $active.Length -le 32MB) {
+                    if ($CheckProtection) { Assert-Zapret2ProtectedItem $active.FullName }
+                    if ((Get-ZapretIpSetMode ([IO.File]::ReadAllBytes($active.FullName))) -eq 'loaded') { continue }
+                }
+            }
+            $relative
+            continue
+        }
         if ($item.PSIsContainer -ne ($relative -in $folders)) { throw "Некорректный тип файла или папки Zapret 2. $relative" }
         if ($CheckProtection) { Assert-Zapret2ProtectedItem $path }
         if (($VerifyArchive -and $files.Contains($relative)) -or $relative -in $immutable) {

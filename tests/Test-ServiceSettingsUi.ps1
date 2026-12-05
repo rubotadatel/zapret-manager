@@ -5,7 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $root 'ZapretManager.Profiles.psm1') -Force
 $window = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText((Join-Path $root 'MainWindow.xaml')))
 $script:controls = @{}
-$names = 'ServiceSettingsNav','ServiceSettingsForm','GameModePicker','GamePortRanges','GameTcpPorts','GameUdpPorts',
+$names = 'PageTitle','YoutubeWsPanel','YoutubeWsModePicker','FlowsealAutoCheckPanel','ServiceSettingsNav','ServiceSettingsForm','GameModePicker','GamePortRanges','GameTcpPorts','GameUdpPorts',
     'IpSetModePicker','IpSetLoadedOption','IpSetListHint','FlowsealAutoCheck','ServiceSettingsHint',
     'SaveServiceSettingsButton','ReloadServiceSettingsButton'
 foreach ($name in $names) {
@@ -19,15 +19,15 @@ foreach ($node in $ast.EndBlock.Statements) {
     if ($node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in
         'Read-ServiceSettingsForm','Get-ServiceSettingsDraft','Update-ServiceSettingsControls','Get-PropertyValue') {
         . ([scriptblock]::Create($node.Extent.Text))
-    } elseif ($node.Extent.Text -match '^\$script:controls\.(GameModePicker|IpSetModePicker|GameTcpPorts|GameUdpPorts|FlowsealAutoCheck|ReloadServiceSettingsButton|SaveServiceSettingsButton)\.Add_') {
+    } elseif ($node.Extent.Text -match '^\$script:controls\.(GameModePicker|YoutubeWsModePicker|IpSetModePicker|GameTcpPorts|GameUdpPorts|FlowsealAutoCheck|ReloadServiceSettingsButton|SaveServiceSettingsButton)\.Add_') {
         . ([scriptblock]::Create($node.Extent.Text))
     }
 }
 $script:fixture = [pscustomobject]@{
-    GameMode = 'all'; TcpPorts = '80,443'; UdpPorts = '1024-65535'; SupportsPortRanges = $true
+    Engine = 'Zapret1'; YoutubeWsMode = $null; GameMode = 'all'; TcpPorts = '80,443'; UdpPorts = '1024-65535'; SupportsPortRanges = $true
     IpSetMode = 'any'; CanLoadIpSet = $false; AutoUpdateCheck = $true; Revision = 'a' * 64
 }
-$script:state = [pscustomobject]@{ Running = $true }
+$script:state = [pscustomobject]@{ Engine = 'Zapret1'; Running = $true }
 $script:run = $script:appUpdateInstallTask = $null
 $script:hasInstall = $true
 function Get-ZapretServiceSettings { $script:fixture }
@@ -63,6 +63,18 @@ $fixture.IpSetMode = 'loaded'
 $controls.ReloadServiceSettingsButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
 if ($controls.GamePortRanges.Visibility -ne 'Collapsed' -or $controls.IpSetModePicker.SelectedValue -ne 'loaded' -or
     $script:serviceSettingsDirty -or $controls.SaveServiceSettingsButton.IsEnabled) { throw 'Legacy package was shown incorrectly.' }
+$fixture.Engine = $state.Engine = 'Zapret2'
+$fixture.YoutubeWsMode = 'ws-disorder'
+$fixture.SupportsPortRanges = $true
+$fixture.AutoUpdateCheck = $false
+Read-ServiceSettingsForm
+if ($controls.PageTitle.Text -notmatch 'Zapret 2' -or $controls.YoutubeWsPanel.Visibility -ne 'Visible' -or
+    $controls.YoutubeWsModePicker.SelectedValue -ne 'ws-disorder' -or $controls.FlowsealAutoCheckPanel.Visibility -ne 'Collapsed' -or
+    $controls.SaveServiceSettingsButton.IsEnabled) { throw 'Incorrect Flowseal Zapret 2 settings.' }
+$controls.YoutubeWsModePicker.SelectedValue = 'ws-fake'
+if (-not $controls.SaveServiceSettingsButton.IsEnabled) { throw 'Changing YouTube WS did not enable Apply.' }
+$controls.SaveServiceSettingsButton.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+if ($script:sent.YoutubeWsMode -ne 'ws-fake' -or $script:sent.AutoUpdateCheck -or @($script:sent.PSObject.Properties).Count -ne 7) { throw 'Incorrect Zapret 2 broker request.' }
 $script:hasInstall = $false
 Read-ServiceSettingsForm
 if ($controls.ServiceSettingsForm.Visibility -ne 'Collapsed' -or $controls.SaveServiceSettingsButton.IsEnabled -or

@@ -61,15 +61,15 @@ function Get-ZapretState {
     }
 
     if (-not $installPath -and $status -eq 'Missing') { $installPath = $classic }
+    $classicVersion = $null
+    if ($classic) {
+        $versionLine = Get-Content -LiteralPath (Join-Path $classic 'service.bat') -TotalCount 40 -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '(?i)^\s*@?set\s+"?LOCAL_VERSION\s*=' } | Select-Object -First 1
+        if ($versionLine -match '(?i)LOCAL_VERSION\s*=\s*(1\.\d+\.\d+(?:\.\d+)?)(?=["\s]|$)') { $classicVersion = $Matches[1] }
+    }
     if ($installPath -and $engine -eq 'Zapret2') {
         $version = if ($installPath -ieq $legacy) { '1.0.8' } else { [IO.Path]::GetFileName($v2) -replace '^zapret2-flowseal-', '' }
-    } elseif ($installPath) {
-        $manager = Join-Path $installPath 'service.bat'
-        $versionLine = Get-Content -LiteralPath $manager -TotalCount 40 -ErrorAction SilentlyContinue |
-            Where-Object { $_ -match '(?i)^\s*@?set\s+"?LOCAL_VERSION\s*=' } |
-            Select-Object -First 1
-        if ($versionLine -match '(?i)LOCAL_VERSION\s*=\s*([^"\s]+)') { $version = $Matches[1] }
-    }
+    } elseif ($installPath) { $version = $classicVersion }
     if ($installPath) {
         $profiles = @(Get-ZapretProfileFiles $installPath |
             Sort-Object { [regex]::Replace($_.Name, '\d+', { $args[0].Value.PadLeft(8, '0') }) } |
@@ -85,6 +85,7 @@ function Get-ZapretState {
     [pscustomobject]@{
         Engine = $engine
         LegacyZapret2Selected = $engine -eq 'Zapret2' -and $installPath -ieq $legacy
+        Zapret1Version = $classicVersion
         Zapret1Path = $classic
         Zapret2Path = $(if ([IO.File]::Exists((Join-Path $v2 'bin\winws2.exe'))) { $v2 })
         InstallPath = $installPath

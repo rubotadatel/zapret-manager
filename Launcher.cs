@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("2.2.2.0")]
-[assembly: AssemblyFileVersion("2.2.2.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 
 internal static partial class Launcher
 {
@@ -39,7 +39,7 @@ internal static partial class Launcher
         "ZapretManager.AutotuneBridge.psm1", "ZapretManager.AutotuneUi.psm1", "ZapretManager.YouTube.psm1",
         "ZapretManager.Components.psm1", "ZapretManager.Core.psm1", "ZapretManager.Network.psm1",
         "ZapretManager.Profiles.psm1", "ZapretManager.Releases.psm1", "ZapretManager.AppUpdates.psm1",
-        "ZapretManager.WorkerFiles.psm1", "ZapretManager.Service.psm1", "ZapretManager.FileManagement.psm1",
+        "ZapretManager.WorkerFiles.psm1", "ZapretManager.ModeSwitch.psm1", "ZapretManager.Service.psm1", "ZapretManager.FileManagement.psm1",
         "ZapretManager.ServiceSettings.psm1", "ZapretManager.SiteMonitor.psm1", "ZapretManager.SiteMonitorUi.psm1",
         "ZapretManager.VpnConfig.psm1", "ZapretManager.VpnEngine.psm1", "ZapretManager.VpnUrlLatency.psm1", "ZapretManager.VpnProfiles.psm1",
         "ZapretManager.VpnXray.psm1", "ZapretManager.VpnYaml.psm1", "YamlDotNet.dll",

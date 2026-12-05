@@ -2,40 +2,45 @@
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Core.psm1') -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Service.psm1') -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Profiles.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.FileManagement.psm1') -ErrorAction Stop
 
 $script:paths = [ordered]@{
     Game = 'utils\game_filter.enabled'
+    Youtube = 'utils\youtube_ws.enabled'
     Check = 'utils\check_updates.enabled'
     List = 'lists\ipset-all.txt'
     Backup = 'lists\ipset-all.txt.backup'
 }
 
-function Get-IpSetMode {
-    param([byte[]]$Bytes)
-
-    if (-not $Bytes -or $Bytes.Length -eq 0) { return 'any' }
-    if ([Text.Encoding]::ASCII.GetString($Bytes).Contains('203.0.113.113/32')) { return 'none' }
-    'loaded'
-}
-
 function Get-SettingsSnapshot {
     param([IO.DirectoryInfo]$Root)
 
+    $engine = Get-ZapretProfileEngine $Root.FullName
+    $v2 = $engine -eq 'Zapret2'
+    if ($v2 -and $Root.FullName -ine (Get-Zapret2InstallPath)) {
+        throw 'Для настроек Zapret 2 установите комплект Flowseal во вкладке «Обновления» и выберите его во вкладке «Тесты».'
+    }
     foreach ($directory in 'utils','lists') {
         $folder = Get-Item -LiteralPath (Join-Path $Root.FullName $directory) -Force -ErrorAction Stop
         if ($folder -isnot [IO.DirectoryInfo]) { throw "Не найдена папка $directory в комплекте Zapret." }
         Assert-ProtectedZapretItem $folder
     }
-    $scriptFile = Get-Item -LiteralPath (Join-Path $Root.FullName 'service.bat') -Force -ErrorAction Stop
-    if ($scriptFile -isnot [IO.FileInfo]) { throw 'Не найден service.bat в комплекте Zapret.' }
-    Assert-ProtectedZapretItem $scriptFile
+    $identity = @($Root.FullName)
+    if ($v2) {
+        $names = 'Game','Youtube','List','Backup'
+    } else {
+        $names = 'Game','Check','List','Backup'
+        $scriptFile = Get-Item -LiteralPath (Join-Path $Root.FullName 'service.bat') -Force -ErrorAction Stop
+        if ($scriptFile -isnot [IO.FileInfo]) { throw 'Не найден service.bat в комплекте Zapret.' }
+        Assert-ProtectedZapretItem $scriptFile
+        $identity += $scriptFile.LastWriteTimeUtc.Ticks
+    }
 
     $hash = [Security.Cryptography.SHA256]::Create()
     $files = @{}
     try {
-        $identity = @($Root.FullName, $scriptFile.LastWriteTimeUtc.Ticks)
-        foreach ($name in $script:paths.Keys) {
+        foreach ($name in $names) {
             $path = Join-Path $Root.FullName $script:paths[$name]
             $files[$name] = $null
             $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -43,7 +48,8 @@ function Get-SettingsSnapshot {
                 $identity += 'missing'
                 continue
             }
-            if ($item -isnot [IO.FileInfo] -or $item.Length -gt 32MB) { throw "Не удалось прочитать файл настроек $($item.Name)." }
+            $limit = if ($name -in 'Game','Youtube') { 64KB } else { 32MB }
+            if ($item -isnot [IO.FileInfo] -or $item.Length -gt $limit -or $item.LinkType -eq 'HardLink') { throw "Не удалось прочитать файл настроек $($item.Name)." }
             Assert-ProtectedZapretItem $item
             $files[$name] = [IO.File]::ReadAllBytes($item.FullName)
             $identity += [Convert]::ToBase64String($hash.ComputeHash($files[$name]))
@@ -52,14 +58,16 @@ function Get-SettingsSnapshot {
         $revision = [BitConverter]::ToString($digest).Replace('-', '')
     } finally { $hash.Dispose() }
     $game = Get-ZapretGameFilter $Root.FullName
-    $ipset = Get-IpSetMode $files.List
+    $ipset = Get-ZapretIpSetMode $files.List
     [pscustomobject]@{
         Files = $files
         Settings = [pscustomobject]@{
             GameMode = $game.GameMode; TcpPorts = $game.TcpPorts; UdpPorts = $game.UdpPorts
             SupportsPortRanges = $game.SupportsPortRanges; IpSetMode = $ipset
-            CanLoadIpSet = $ipset -eq 'loaded' -or (Get-IpSetMode $files.Backup) -eq 'loaded'
-            AutoUpdateCheck = $null -ne $files.Check; Revision = $revision
+            CanLoadIpSet = $ipset -eq 'loaded' -or (Get-ZapretIpSetMode $files.Backup) -eq 'loaded'
+            Engine = $engine
+            YoutubeWsMode = $(if ($v2) { Get-ZapretYoutubeWsMode $Root.FullName })
+            AutoUpdateCheck = -not $v2 -and $null -ne $files['Check']; Revision = $revision
         }
     }
 }
@@ -96,7 +104,8 @@ function Set-ZapretServiceSettings {
         [Parameter(Mandatory)][string]$UdpPorts,
         [Parameter(Mandatory)][ValidateSet('none','any','loaded')][string]$IpSetMode,
         [Parameter(Mandatory)][bool]$AutoUpdateCheck,
-        [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedRevision
+        [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedRevision,
+        [ValidateSet('disabled','ws-fake','ws-disorder','ws-disorder2')][string]$YoutubeWsMode
     )
 
     $TcpPorts = ConvertTo-ZapretPortRanges $TcpPorts
@@ -110,10 +119,16 @@ function Set-ZapretServiceSettings {
         $snapshot = Get-SettingsSnapshot $root
         $previous = $snapshot.Settings
         if ($ExpectedRevision -ine $previous.Revision) { throw 'Настройки изменились после открытия. Загрузите их заново.' }
+        if ($previous.Engine -eq 'Zapret2') {
+            if ($AutoUpdateCheck) { throw 'Проверка обновлений из .bat доступна в классическом пакете Flowseal.' }
+        } elseif ($PSBoundParameters.ContainsKey('YoutubeWsMode')) { throw 'Настройка YouTube WS доступна только для Flowseal Zapret 2.' }
         if (-not $previous.SupportsPortRanges -and ($TcpPorts -ne '1024-65535' -or $UdpPorts -ne '1024-65535')) {
             throw 'Установленная версия Flowseal поддерживает только стандартные диапазоны портов.'
         }
         $writes = [ordered]@{}
+        if ($YoutubeWsMode -and $YoutubeWsMode -ne $previous.YoutubeWsMode) {
+            $writes.Youtube = [Text.Encoding]::ASCII.GetBytes("mode=$($YoutubeWsMode.ToLowerInvariant())`r`n")
+        }
         if ($GameMode -ne $previous.GameMode -or $TcpPorts -ne $previous.TcpPorts -or $UdpPorts -ne $previous.UdpPorts) {
             if ($previous.SupportsPortRanges) {
                 $writes.Game = [Text.Encoding]::ASCII.GetBytes(("mode={0}`r`ntcp={1}`r`nudp={2}`r`n" -f $GameMode.ToLowerInvariant(), $TcpPorts, $UdpPorts))
@@ -126,7 +141,7 @@ function Set-ZapretServiceSettings {
                 'any' { $writes.List = [byte[]]::new(0) }
                 'none' { $writes.List = [Text.Encoding]::ASCII.GetBytes("203.0.113.113/32`r`n") }
                 'loaded' {
-                    if (-not $previous.CanLoadIpSet) { throw 'Нет сохранённого списка IP. Обновите список в service.bat и откройте настройки снова.' }
+                    if (-not $previous.CanLoadIpSet) { throw 'Нет сохранённого списка IP. Заполните ipset-all.txt через редактор lists и откройте настройки снова.' }
                     $writes.List = $snapshot.Files.Backup
                     $writes.Backup = $null
                 }
@@ -143,14 +158,18 @@ function Set-ZapretServiceSettings {
         $gameChanged = $GameMode -ne $previous.GameMode -or
             ($GameMode -in 'all','tcp' -and $TcpPorts -ne $previous.TcpPorts) -or
             ($GameMode -in 'all','udp' -and $UdpPorts -ne $previous.UdpPorts)
-        if (($gameChanged -or $writes.Contains('List')) -and $state.ServiceStatus -notin 'Running','Stopped','Missing') {
+        $rulesChanged = $gameChanged -or $writes.Contains('Youtube')
+        if (($rulesChanged -or $writes.Contains('List')) -and $state.ServiceStatus -notin 'Running','Stopped','Missing') {
             throw 'Состояние службы Zapret меняется или недоступно. Повторите сохранение, когда служба запущена или остановлена.'
         }
-        $updateCommand = $gameChanged -and $state.ServiceCommand
+        $updateCommand = $rulesChanged -and $state.ServiceCommand
         if ($updateCommand -and $state.ActiveProfile -notin $state.Profiles) {
-            throw 'Не удалось определить стратегию зарегистрированной службы. Выберите её в менеджере перед изменением Game Filter.'
+            throw 'Не удалось определить стратегию зарегистрированной службы. Выберите её в менеджере перед изменением фильтров.'
         }
-        $restart = $state.Running -and ($gameChanged -or $writes.Contains('List'))
+        $restart = $state.Running -and ($rulesChanged -or $writes.Contains('List'))
+        if ($previous.Engine -eq 'Zapret2' -and $restart) {
+            Assert-ZapretTrustedServiceCommand $state.ServiceCommand $state.ActiveProfile
+        }
         $applied = [Collections.Generic.List[string]]::new()
         $commandAttempted = $false
         try {
@@ -163,7 +182,7 @@ function Set-ZapretServiceSettings {
                 $command = Get-ZapretServiceCommandLine $state.InstallPath $state.ActiveProfile
                 if ($command -cne $state.ServiceCommand) {
                     $commandAttempted = $true
-                    Set-ZapretServiceCommand $command
+                    Set-ZapretServiceCommand $command $state.ActiveProfile
                 }
             }
             if ($restart) { Set-ZapretServiceRunning $true }

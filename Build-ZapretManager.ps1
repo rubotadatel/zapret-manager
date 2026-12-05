@@ -30,6 +30,7 @@ $sources = @(
     'ZapretManager.Releases.psm1'
     'ZapretManager.AppUpdates.psm1'
     'ZapretManager.WorkerFiles.psm1'
+    'ZapretManager.ModeSwitch.psm1'
     'ZapretManager.FileManagement.psm1'
     'ZapretManager.Service.psm1'
     'ZapretManager.ServiceSettings.psm1'

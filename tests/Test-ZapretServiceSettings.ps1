@@ -116,7 +116,92 @@ try {
     & $migration { param($new,$old) Initialize-ZapretUserLists $new $old } $new.FullName $root
     Assert ([IO.File]::ReadAllText((Join-Path $new.FullName 'utils\game_filter.enabled')).Trim() -ceq 'udp') 'Legacy empty marker lost its meaning'
     Assert ((Get-FileHash (Join-Path $new.FullName 'lists\ipset-all.txt.backup')).Hash -eq $backupHash) 'Old install without backup displaced the new default list'
-    'PASS: Flowseal settings, ports, IPSet transitions, release migration, stale changes, service rollback and legacy markers.'
+    Assert-Refused { Set-ZapretServiceSettings disabled 1024 1024 none $false (Get-ZapretServiceSettings).Revision 'ws-fake' } '*только для Flowseal Zapret 2*'
+
+    $root = Join-Path $scratch.FullName 'Manager\flowseal2'
+    $packageModule = Import-Module (Join-Path $project 'ZapretManager.Zapret2.psm1') -PassThru
+    & $packageModule { param($zip,$folder) Expand-Zapret2Package $zip $folder } (Join-Path $project 'offline-assets\flowseal-zapret2-2.0.0-windows-x64.zip') $root
+    $state.InstallPath = $root
+    $state.ActiveProfile = 'general.bat'
+    $state.Profiles = @($state.ActiveProfile)
+    $state.ServiceStatus = 'Running'; $state.Running = $true
+    & $packageModule {
+        param($path,$boundary)
+        $script:fixtureInstall = $path
+        $script:fixtureBoundary = $boundary
+        function script:Get-Zapret2InstallPath { $script:fixtureInstall }
+        function script:Assert-Zapret2ProtectedItem {
+            param($Path)
+            $full = [IO.Path]::GetFullPath($Path)
+            if (($full -ine $script:fixtureBoundary -and -not $full.StartsWith($script:fixtureBoundary + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                ((Get-Item -LiteralPath $full -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Outside fixture: $Path" }
+        }
+    } $root $scratch.FullName
+    $service = Import-Module (Join-Path $project 'ZapretManager.Service.psm1') -PassThru
+    & $service {
+        param($path,$package)
+        $script:fixtureInstall = $path
+        $script:fixturePackage = $package
+        function script:Get-Zapret2InstallPath { $script:fixtureInstall }
+        # Substitute only the Program Files boundary and its ACL; verify installed hashes and the full profile command.
+        function script:Assert-ZapretTrustedWinws {
+            param($Path)
+            if ($Path -ine (Join-Path $script:fixtureInstall 'bin\winws2.exe')) { throw 'Unexpected fixture binary' }
+            & $script:fixturePackage { param($p) Assert-Zapret2Package $p } $script:fixtureInstall
+        }
+    } $root $packageModule
+    & $module {
+        param($item,$service)
+        $script:testRoot = $item
+        $script:fixtureService = $service
+        function script:Get-Zapret2InstallPath { $script:testRoot.FullName }
+        function script:Get-ZapretServiceCommandLine {
+            param($InstallPath,$Profile)
+            & $script:fixtureService { param($p,$s) Get-ZapretServiceCommandLine $p $s } $InstallPath $Profile
+        }
+        function script:Assert-ZapretTrustedServiceCommand {
+            param($Command,$Profile)
+            & $script:fixtureService { param($c,$s) Assert-ZapretTrustedServiceCommand $c $s } $Command $Profile
+        }
+        function script:Set-ZapretServiceCommand {
+            param($Command,$Profile)
+            Assert-ZapretTrustedServiceCommand $Command $script:testState.ActiveProfile
+            $script:events.Add('command')
+            $script:testState.ServiceCommand = $Command
+        }
+    } (Get-Item $root) $service
+    $state.ServiceCommand = Get-ZapretServiceCommandLine $root $state.ActiveProfile
+    $startCommand = $state.ServiceCommand
+    $default = Get-ZapretServiceSettings
+    Assert ($default.Engine -eq 'Zapret2' -and $default.YoutubeWsMode -eq 'ws-disorder' -and -not $default.AutoUpdateCheck -and $default.CanLoadIpSet) 'Missing V2 capabilities'
+    Assert-Refused { Save all 1024 1024 none $true } '*классическом пакете*'
+    $events.Clear()
+    Set-ZapretServiceSettings tcp '12345' '54321' loaded $false $default.Revision 'ws-fake'
+    $activeList = Join-Path $root 'lists\ipset-all.txt'
+    $savedList = Join-Path $root 'lists\ipset-all.txt.backup'
+    Assert (-not [IO.File]::Exists($savedList)) 'Loading moved list left two copies'
+    # Re-selection and the explicit check both keep a user-edited loaded list active.
+    [IO.File]::WriteAllText($activeList, "192.0.2.17/32`r`n")
+    $loadedHash = (Get-FileHash -LiteralPath $activeList).Hash
+    Assert ((Install-Zapret2Package) -ceq $root -and (Install-Zapret2Package -Repair) -ceq $root) 'Re-installation failed for a loaded IP set'
+    Assert (-not [IO.File]::Exists($savedList) -and (Get-FileHash -LiteralPath $activeList).Hash -ceq $loadedHash) 'Package verification reset or duplicated the active list'
+    Assert-ZapretTrustedServiceCommand $state.ServiceCommand $state.ActiveProfile
+    $actual = Get-ZapretServiceSettings
+    Assert ($actual.YoutubeWsMode -eq 'ws-fake' -and $actual.GameMode -eq 'tcp' -and $actual.IpSetMode -eq 'loaded') 'V2 markers were not persisted'
+    Assert ($state.ServiceCommand -match '12345' -and $state.ServiceCommand -match '--blob=gz:0x00000000' -and $state.ServiceCommand -cne $startCommand) 'Service command did not pick up Flowseal settings'
+    Assert (($events -join ',') -ceq 'False,command,True') 'Running V2 service was not restarted once'
+    Assert-Refused { Set-ZapretServiceSettings disabled '1024' '1024' none $false $default.Revision 'disabled' } '*изменились*'
+    $beforeFail = $state.ServiceCommand
+    & $module { $script:failNextStart=$true }
+    Assert-Refused { Set-ZapretServiceSettings all '80' '443' any $false $actual.Revision 'disabled' } '*Fixture could not start service*'
+    Assert ($state.Running -and $state.ServiceCommand -ceq $beforeFail -and $actual.Revision -ceq (Get-ZapretServiceSettings).Revision) 'V2 rollback failed to restore settings and running profile'
+    $state.Running = $false; $state.ServiceStatus = 'Stopped'
+    $events.Clear()
+    Set-ZapretServiceSettings tcp '12345' '54321' none $false $actual.Revision 'disabled'
+    Assert ($state.ServiceCommand -notmatch '--name=GooglevideoWS' -and ($events -join ',') -ceq 'command' -and -not $state.Running) 'Disabling WS started the service or left the Googlevideo WS profile in place'
+    Assert ((Get-FileHash -LiteralPath $savedList).Hash -ceq $loadedHash) 'Disabling the filter failed to retain the custom active list'
+    Assert (-not [IO.File]::Exists((Join-Path $root 'utils\check_updates.enabled'))) 'V2 unexpectedly wrote an inoperative update flag'
+    'PASS: classic and Flowseal Zapret 2 settings, game ports, IPSet, YouTube WS, stale revisions and service rollback.'
 } finally {
     if ($scratch.Parent.FullName -ieq $tempRoot -and $scratch.Name -match '^zapret-settings-[0-9a-f]{32}$') {
         Remove-Item -LiteralPath $scratch.FullName -Recurse -Force

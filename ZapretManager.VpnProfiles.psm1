@@ -110,6 +110,93 @@ function Write-VpnStore {
     }
 }
 
+function Get-VpnRoutingFile {
+    Join-Path (Split-Path -Parent (Get-VpnStorePath)) 'vpn-routing.json'
+}
+
+function ConvertTo-VpnApplicationPaths {
+    param([AllowEmptyCollection()][object[]]$Paths)
+    if ($Paths.Count -gt 128) { throw 'В каждом списке VPN можно указать до 128 приложений.' }
+    $unique = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $Paths) {
+        # These paths are match strings. Neither the manager nor the elevated worker opens an application.
+        if ($path -isnot [string] -or $path.Length -gt 1024 -or $path -notmatch '\A[A-Za-z]:\\[^:*?"<>|/\x00-\x1f]+\.exe\z' -or
+            $path -match '\\(?:\.{1,2}|[^\\]*[. ])(?:\\|$)' -or [IO.Path]::GetFullPath($path) -cne $path) {
+            throw 'Выберите файл .exe на локальном диске Windows.'
+        }
+        $path = $path.Substring(0,1).ToUpperInvariant() + $path.Substring(1)
+        if ($unique.Add($path)) { $path }
+    }
+}
+
+function Get-ZapretVpnApplicationPath {
+    # Xray compares names case-sensitively; the picker can accept a manually typed spelling.
+    # Resolve directory entry names here in the UI, never from an untrusted file in the elevated worker.
+    param([Parameter(Mandatory)][string]$FilePath)
+    $path = ConvertTo-VpnApplicationPaths @($FilePath)
+    $actual = [IO.Path]::GetPathRoot($path)
+    foreach ($part in $path.Substring($actual.Length).Split('\')) {
+        $entry = [IO.DirectoryInfo]::new($actual).GetFileSystemInfos($part)
+        if ($entry.Count -ne 1) { throw "Не удалось определить путь к приложению $FilePath." }
+        $actual = Join-Path $actual $entry[0].Name
+    }
+    $actual
+}
+
+function Read-VpnRouting {
+    $path = Get-VpnRoutingFile
+    Assert-VpnStoreItem (Split-Path -Parent $path) $true
+    try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop }
+    catch [Management.Automation.ItemNotFoundException] {
+        return [pscustomobject]@{ Mode = 'All'; Include = @(); Exclude = @(); Revision = '' }
+    }
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Недопустимый тип файла настроек.'
+    }
+    Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Components.psm1') -Function Open-ZapretMigrationFile -ErrorAction Stop
+    $stream = Open-ZapretMigrationFile $path
+    try {
+        if ($stream.Length -gt 1MB) { throw 'Список приложений VPN слишком большой.' }
+        $reader = [IO.BinaryReader]::new($stream)
+        try { $bytes = $reader.ReadBytes([int]$stream.Length) } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+    $document = ConvertFrom-Json -InputObject $script:vpnEncoding.GetString($bytes) -ErrorAction Stop
+    if ($document.Schema -ne 1 -or $document.Mode -cnotin 'All', 'Include', 'Exclude' -or
+        $document.Include -isnot [array] -or $document.Exclude -isnot [array]) {
+        throw 'Проверьте настройки маршрутизации приложений VPN.'
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $revision = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') } finally { $sha.Dispose() }
+    [pscustomobject]@{ Mode = $document.Mode; Include = @(ConvertTo-VpnApplicationPaths $document.Include)
+        Exclude = @(ConvertTo-VpnApplicationPaths $document.Exclude); Revision = $revision }
+}
+
+function Get-ZapretVpnRouting {
+    try { Read-VpnRouting } catch {
+        # JSON, decoder and filesystem errors may quote arbitrary bytes from the input.
+        throw 'Не удалось прочитать настройки маршрутизации VPN. Проверьте файл vpn-routing.json в папке ZapretManager профиля Windows.'
+    }
+}
+
+function Set-ZapretVpnRouting {
+    param([Parameter(Mandatory)][ValidateSet('All', 'Include', 'Exclude')][string]$Mode,
+        [AllowEmptyCollection()][string[]]$Include = @(), [AllowEmptyCollection()][string[]]$Exclude = @(),
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Revision)
+    $settings = @{ Schema = 1; Mode = $Mode; Include = @(ConvertTo-VpnApplicationPaths $Include); Exclude = @(ConvertTo-VpnApplicationPaths $Exclude) }
+    if ($Mode -ne 'All' -and $settings[$Mode].Count -eq 0) { throw 'Добавьте хотя бы одно приложение в выбранный список.' }
+    $path = Get-VpnRoutingFile
+    Invoke-VpnStore $path {
+        if ((Get-ZapretVpnRouting).Revision -cne $Revision) { throw 'Настройки VPN изменились в другом окне. Загрузите сохранённые настройки.' }
+        $temporary = Join-Path (Split-Path -Parent $path) ('vpn-routing.' + [guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            [IO.File]::WriteAllText($temporary, ($settings | ConvertTo-Json -Depth 3), $script:vpnEncoding)
+            if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+            else { [IO.File]::Move($temporary, $path) }
+        } finally { [IO.File]::Delete($temporary) }
+        Get-ZapretVpnRouting
+    }
+}
+
 function Convert-VpnSecret {
     param([string]$Value, [string]$Id, [ValidateSet('Link', 'Servers')][string]$Kind, [switch]$Decrypt)
 
@@ -431,4 +518,4 @@ function Get-ZapretVpnServer {
 }
 
 Export-ModuleMember -Function Get-ZapretVpnProfiles, Add-ZapretVpnProfile, Rename-ZapretVpnProfile, Get-ZapretVpnProfileLink, Remove-ZapretVpnProfile,
-    Save-ZapretVpnServers, Get-ZapretVpnServers, Get-ZapretVpnServer, Import-ZapretVpnYamlProfile
+    Save-ZapretVpnServers, Get-ZapretVpnServers, Get-ZapretVpnServer, Import-ZapretVpnYamlProfile, Get-ZapretVpnRouting, Set-ZapretVpnRouting, Get-ZapretVpnApplicationPath

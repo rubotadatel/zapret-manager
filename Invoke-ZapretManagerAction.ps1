@@ -228,10 +228,12 @@ function Repair-MediaAddresses {
 
 $mutex = [Threading.Mutex]::new($false, 'Local\ZapretManagerAction')
 $locked = $false
+$machineLock = $null
 $outcome = $null
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Another zapret action is currently running.' }
+    if ($isElevated) { $machineLock = Enter-ZapretMachineAction }
     $current = Get-ZapretState
     if (-not $current.InstallPath) {
         throw 'The zapret package was not found.'
@@ -250,8 +252,10 @@ try {
         }
         'Switch' {
             Write-ActionProgress 'Перезапускаю службу zapret'
-            Switch-ZapretProfile $Profile $current
-            $outcome = @{ Success = $true; Message = "Включён $Profile"; Error = $null }
+            Import-Module (Join-Path $PSScriptRoot 'ZapretManager.ModeSwitch.psm1') -ErrorAction Stop
+            $switched = Invoke-ZapretWithVpnStopped { Switch-ZapretProfile $Profile $current }
+            $message = if ($switched) { "Встроенный VPN отключён. Включён $Profile" } else { "Включён $Profile" }
+            $outcome = @{ Success = $true; Message = $message; Error = $null }
         }
         'TestActive' {
             if (-not $current.Running -or $current.ActiveProfile -notin $current.Profiles) {
@@ -373,6 +377,7 @@ try {
         $outcome = @{ Success = $false; Message = $null; Error = $_.Exception.GetBaseException().Message }
     }
 } finally {
+    if ($machineLock) { $machineLock.ReleaseMutex(); $machineLock.Dispose() }
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
     if ($capturedReports.Count -gt 0) { $outcome.Reports = @($capturedReports.Values) }

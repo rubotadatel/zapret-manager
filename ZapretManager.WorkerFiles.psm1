@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 function Test-ZapretWorkerElevated {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -6,6 +6,16 @@ function Test-ZapretWorkerElevated {
         [Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
             [Security.Principal.WindowsBuiltInRole]::Administrator)
     } finally { $identity.Dispose() }
+}
+
+function Enter-ZapretMachineAction {
+    # Services and TUN interfaces are machine-wide even when managers use different logon sessions.
+    $mutex = [Threading.Mutex]::new($false, 'Global\ZapretManagerMachineAction')
+    try {
+        try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { throw [TimeoutException]::new('Другое окно Zapret Manager уже выполняет системное действие.') }
+        return $mutex
+    } catch { $mutex.Dispose(); throw }
 }
 
 function Get-ZapretProtectedRunsDirectory {
@@ -154,4 +164,4 @@ function Initialize-ZapretWorkerResultPath {
 }
 
 Export-ModuleMember -Function Test-ZapretWorkerElevated, Get-ZapretWorkerResultPath, Initialize-ZapretWorkerResultPath,
-    Get-ZapretTestCancellationPath, Read-ZapretWorkerRequestText
+    Get-ZapretTestCancellationPath, Read-ZapretWorkerRequestText, Enter-ZapretMachineAction

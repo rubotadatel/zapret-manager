@@ -500,13 +500,40 @@ function Get-VpnCoreForOutbound {
 }
 
 function New-VpnCoreConfiguration {
-    param([string]$Core, [object]$Outbound)
+    param([string]$Core, [object]$Outbound, $Routing)
 
     if ($Core -eq 'Xray') {
         Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnXray.psm1') -ErrorAction Stop
-        return New-ZapretXrayVpnConfiguration -Outbound $Outbound
+        $config = New-ZapretXrayVpnConfiguration -Outbound $Outbound
+    } else { $config = New-ZapretVpnEngineConfiguration -Outbound $Outbound }
+    if (-not $Routing -or $Routing.Mode -ceq 'All') { return $config }
+    if ($Routing.Mode -cnotin 'Include', 'Exclude') { throw 'Неизвестный режим маршрутизации VPN.' }
+
+    $selected = [string[]]$Routing.($Routing.Mode)
+    if (-not $selected.Count) { throw 'В выбранном списке маршрутизации VPN нет приложений.' }
+    $target = if ($Routing.Mode -ceq 'Include') { 'vpn' } else { 'direct' }
+    # Preserving the VPN default also protects traffic whose process Windows could not identify.
+    if ($Core -eq 'Xray') {
+        $config.outbounds[0].tag = 'vpn'
+        $config.outbounds += @{ tag = 'direct'; protocol = 'freedom'; settings = @{} }
+        $rules = @(
+            @{ type = 'field'; port = '53'; outboundTag = 'vpn' }
+            @{ type = 'field'; process = @($selected | ForEach-Object { $_.Replace('\','/') }); outboundTag = $target }
+        )
+        if ($Routing.Mode -ceq 'Include') {
+            # Xray can match a Windows drive root or a UNC prefix as a process folder.
+            $roots = @([char[]](65..90) | ForEach-Object { [string]$_ + ':/' })
+            $rules += @{ type = 'field'; process = @($roots + '//'); outboundTag = 'direct' }
+        }
+        $config.routing = @{ domainStrategy = 'AsIs'; rules = $rules }
+    } else {
+        $config.outbounds += @{ type = 'direct'; tag = 'direct' }
+        $config.route.rules += @{ process_path = $selected; action = 'route'; outbound = $target }
+        if ($Routing.Mode -ceq 'Include') {
+            $config.route.rules += @{ process_path_regex = @('.+'); action = 'route'; outbound = 'direct' }
+        }
     }
-    New-ZapretVpnEngineConfiguration -Outbound $Outbound
+    $config
 }
 
 function New-ZapretVpnProbeConfiguration {
@@ -572,9 +599,10 @@ function Test-ZapretVpnEngineConfiguration {
     param(
         [Parameter(Mandatory)][string]$Binary,
         [Parameter(Mandatory)][object]$Outbound,
-        [ValidateSet('SingBox', 'Xray')][string]$Core = (Get-VpnCoreForOutbound $Outbound)
+        [ValidateSet('SingBox', 'Xray')][string]$Core = (Get-VpnCoreForOutbound $Outbound),
+        $Routing
     )
-    $process = Invoke-VpnCoreInput $Binary 'check' (New-VpnCoreConfiguration $Core $Outbound) $Core
+    $process = Invoke-VpnCoreInput $Binary 'check' (New-VpnCoreConfiguration $Core $Outbound $Routing) $Core
     try {
         if (-not $process.WaitForExit(10000)) {
             $process.Kill()
@@ -660,9 +688,11 @@ function Start-ZapretManagedVpn {
         $core = Get-VpnCoreForOutbound $Outbound
         $spec = Get-VpnEngineSpec $core
         $root = Initialize-VpnEngineRoot
+        Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnProfiles.psm1') -ErrorAction Stop
+        $routing = Get-ZapretVpnRouting
         $binary = Install-VpnEngine $root $core
-        $null = Test-ZapretVpnEngineConfiguration -Binary $binary -Outbound $Outbound -Core $core
-        $configuration = New-VpnCoreConfiguration $core $Outbound
+        $null = Test-ZapretVpnEngineConfiguration -Binary $binary -Outbound $Outbound -Core $core -Routing $routing
+        $configuration = New-VpnCoreConfiguration $core $Outbound $routing
         $statePath = Join-Path $root 'connection.json'
         $lastRecord = Get-VpnEngineJson $statePath
         if ($lastRecord) {

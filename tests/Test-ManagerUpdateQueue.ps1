@@ -29,10 +29,11 @@ $script:appUpdateRun = $script:appUpdateInstallTask = $script:run = $null
 $script:startupComponentCheckPending = $script:manualAppInstallPending = $script:startupAppInstallPending = $false
 $script:pendingComponentUpdates = @{}
 $script:releases = @{}
-$script:components = [pscustomobject]@{
+$packages = [pscustomobject]@{
     Zapret = [pscustomobject]@{Installed=$true; Version='1.0.0'}
     TgWsProxy = [pscustomobject]@{Installed=$true; Version='1.0.0'}
 }
+$script:components = [pscustomobject]@{ Packages=$packages; Zapret=$packages.Zapret; TgWsProxy=$packages.TgWsProxy }
 $script:testActions = @()
 $script:page = 'Updates'
 $managerOffer = [pscustomobject]@{ Version='2.1.1'; Sha256=('b' * 64); Size=1024; Available=$true }
