@@ -1,4 +1,4 @@
-param([string]$Executable)
+﻿param([string]$Executable)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -22,14 +22,14 @@ foreach ($node in $ast.EndBlock.Statements) {
         'Update-ManagerStatus','Start-ManagerAction','Set-DashboardButtons','Get-PropertyValue','Set-ZapretLockState',
         'Get-ZapretFolder','Test-StrategyTestOperation','Get-ProfileDisplayName') -or
         $node.Extent.Text -match '^\$script:(?:testActions|adminActions|operationMessages)\s*=' -or
-        $node.Extent.Text -match '^\$script:controls\.SelectZapret[12]Button\.Add_Click') {
+        $node.Extent.Text -match '^\$script:controls\.(?:SelectZapret[12]|InstallZapret2)Button\.Add_Click') {
         . ([scriptblock]::Create($node.Extent.Text))
     }
 }
 
 # Intercept only the system-facing boundaries. Button events, the dashboard's
 # refresh/action functions, broker allowlist and worker parameter metadata are real.
-$fixture = [pscustomobject]@{ Engine = 'Zapret1'; InstallPath = ''; Profiles = @(); ActiveProfile = ''; Running = $false; ServiceStatus = 'Missing' }
+$fixture = [pscustomobject]@{ Engine = 'Zapret1'; InstallPath = ''; Zapret2Path = ''; Profiles = @(); ActiveProfile = ''; Running = $false; ServiceStatus = 'Missing' }
 function Get-ZapretState { $fixture }
 function Get-ZapretManagerHomeState {
     [pscustomobject]@{
@@ -97,6 +97,17 @@ try {
     if (-not $controls.SelectZapret1Button.IsEnabled -or -not $controls.SelectZapret2Button.IsEnabled -or
         $controls.TestsImportStrategyButton.IsEnabled -or $controls.TestAllButton.IsEnabled -or
         $controls.TestsEmptyPanel.Visibility -ne 'Visible') { throw 'Unexpected new installation state.' }
+    if (-not $controls.InstallZapret2Button.IsEnabled -or $controls.AutotuneButton.IsEnabled) { throw 'Wrong install controls on a clean machine.' }
+    $controls.InstallZapret2Button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    $install = Read-Route $AdminSession.Fields
+    if (-not $install.Accepted -or $install.Arguments[1] -cne 'InstallZapret2' -or $install.Arguments.Count -ne 6 -or
+        $controls.InstallZapret2Button.IsEnabled) { throw 'Standalone install did not use its dedicated broker route.' }
+    $script:run = $null
+    $fixture.Zapret2Path = $root
+    Update-ManagerStatus
+    if ($controls.InstallZapret2Button.Content -cne 'Проверить установку' -or $controls.HomeEngineTitle.Text -cne 'Zapret') {
+        throw 'Installing the alternate engine should keep the selected engine.'
+    }
     Test-ClickRoute Zapret1
     Test-ClickRoute Zapret2
     $fixture.InstallPath = $root
@@ -109,13 +120,18 @@ try {
         if ($controls.HomeEngineTitle.Text -cne $expected -or -not $controls.EngineStatusText.Text.EndsWith($expected) -or
             $controls.SelectZapret1Button.IsEnabled -eq $classic -or $controls.SelectZapret2Button.IsEnabled -ne $classic -or
             -not $controls.TestsImportStrategyButton.IsEnabled -or -not $controls.TestAllButton.IsEnabled -or
-            ($controls.AutotuneButton.Visibility -eq 'Visible') -ne $classic) { throw "Wrong installed controls for $engine." }
+            -not $controls.AutotuneButton.IsEnabled -or $controls.AutotuneButton.Visibility -ne 'Visible') { throw "Wrong installed controls for $engine." }
         if ($classic) { Test-ClickRoute Zapret2 } else { Test-ClickRoute Zapret1 }
+    }
+    $fixture.Profiles = @()
+    Update-ManagerStatus
+    if (-not $controls.AutotuneButton.IsEnabled -or $controls.TestsActions.Visibility -ne 'Visible' -or $controls.TestAllButton.IsEnabled) {
+        throw 'Zapret 2 with no profiles should still offer generation.'
     }
     $AdminSession.Fields[5] = 'unknown'
     if ((Read-Route $AdminSession.Fields).Accepted) { throw 'The broker accepted an unknown engine.' }
     $AdminSession.Fields = $null
     Start-ManagerAction -Action SelectZapretEngine -Provider 'unknown'
     if (-not $script:failure -or $AdminSession.Fields -or $script:run) { throw 'Invalid selector reached the broker.' }
-    'PASS: first installation, both engine selectors, busy state, test/import controls, actual broker routing and unknown-engine rejection.'
+    'PASS: standalone installation, both engine selectors, autotune on both engines and empty Zapret 2, busy state, broker routing and invalid input.'
 } finally { $window.Close() }

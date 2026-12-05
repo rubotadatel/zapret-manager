@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.1.0")]
+[assembly: AssemblyFileVersion("2.2.1.0")]
 
 internal static partial class Launcher
 {
@@ -436,6 +436,8 @@ internal static partial class Launcher
         string product;
         if (String.Equals(action, "InstallZapret", StringComparison.OrdinalIgnoreCase) && isAdministrator)
             product = "Zapret";
+        else if (String.Equals(action, "InstallZapret2", StringComparison.OrdinalIgnoreCase) && isAdministrator)
+            product = "Zapret2";
         else if (String.Equals(action, "SelectZapretEngine", StringComparison.OrdinalIgnoreCase) && isAdministrator)
         {
             string engine;

@@ -7,34 +7,38 @@ $directory = Join-Path ([IO.Path]::GetTempPath()) ('zm-autotune-tests-' + [guid]
 function Assert-Equal($Actual, $Expected, [string]$Label) {
     if ($Actual -cne $Expected) { throw "$Label expected [$Expected], got [$Actual]" }
 }
-function Reset-Fixture([string[]]$Names, [string]$Status = 'Running') {
+function Reset-Fixture([string[]]$Names, [string]$Status = 'Running', [string]$Engine = 'Zapret1') {
+    $binary = if ($Engine -eq 'Zapret2') { 'winws2.exe' } else { 'winws.exe' }
     $script:fixture = @{
-        Names = $Names; Installed = $Status -ne 'Missing'; Running = $Status -eq 'Running'
+        Engine = $Engine; Binary = $binary; Names = $Names; Installed = $Status -ne 'Missing'; Running = $Status -eq 'Running'
         Label = if ($Status -eq 'Missing') { $null } else { 'old' }
-        Command = if ($Status -eq 'Missing') { $null } else { '"C:\fixture\bin\winws.exe" old' }
+        Command = if ($Status -eq 'Missing') { $null } else { '"C:\fixture\bin\' + $binary + '" old' }
         Responses = @{}; Checks = [Collections.Generic.List[string]]::new()
+        Seeds = @(); Trials = [Collections.Generic.List[string]]::new(); BadOriginal = $false; Stops = 0
         Process = $null; Composition = @{}; Control = $true; CancelOn = ''; ChangeRoute = $false; Plans = 0
     }
 }
 function Get-ZapretState {
     [pscustomobject]@{
-        InstallPath = $directory; Profiles = $fixture.Names; Running = $fixture.Running
+        InstallPath = $directory; Profiles = $fixture.Names; Running = $fixture.Running; Engine = $fixture.Engine
         ActiveProfile = if ($fixture.Label) { $fixture.Label + '.bat' } else { $null }
         ServiceCommand = $fixture.Command
         ServiceStatus = if (-not $fixture.Installed) { 'Missing' } elseif ($fixture.Running) { 'Running' } else { 'Stopped' }
     }
 }
 function Get-AutotuneLabel { $fixture.Label }
+function Get-ZapretEngineBinaryPath([string]$InstallPath) { Join-Path $InstallPath ('bin\' + $fixture.Binary) }
 function Assert-ZapretTrustedWinws {}
+function Assert-ZapretTrustedServiceCommand { if ($fixture.BadOriginal) { throw 'Command cannot be restored.' } }
+function Assert-ZapretNoOtherEngine { param([switch]$AllowManaged) }
 function Assert-AutotuneNetwork {}
 function Assert-ZmAutotuneActive {}
-function Get-Process {}
 function Write-AutotuneProgress {}
-function Set-ZapretServiceRunning([bool]$Running) { $fixture.Running = $Running }
+function Set-ZapretServiceRunning([bool]$Running) { if (-not $Running) { $fixture.Stops++ }; $fixture.Running = $Running }
 function Set-ZapretServiceCommand([string]$Command) { $fixture.Command = $Command }
 function Set-ItemProperty { param($LiteralPath,$Name,$Value) $fixture.Label = $Value }
 function Remove-ItemProperty { param($LiteralPath,$Name) $fixture.Label = $null }
-function Get-ZapretServiceCommandLine([string]$InstallPath,[string]$Profile) { '"C:\fixture\bin\winws.exe" ' + $Profile }
+function Get-ZapretServiceCommandLine([string]$InstallPath,[string]$Profile) { '"C:\fixture\bin\' + $fixture.Binary + '" ' + $Profile }
 function Switch-ZapretProfile([string]$Name,$State) {
     if ($fixture.Process) { throw 'Concurrent trial and service.' }
     $fixture.Installed = $true
@@ -56,6 +60,8 @@ function Read-ZapretProfileArguments([string]$InstallPath,[string]$Name) { $Name
 function Start-Process {
     param($FilePath,$ArgumentList,$WorkingDirectory,[switch]$PassThru,$WindowStyle)
     if ($fixture.Process -or $fixture.Running) { throw 'Concurrent trials.' }
+    if ($FilePath -ine (Get-ZapretEngineBinaryPath $directory)) { throw "Incorrect trial binary $FilePath." }
+    $fixture.Trials.Add("$($fixture.Binary)/$ArgumentList")
     $fixture.Process = $ArgumentList
     $process = [pscustomobject]@{ HasExited = $false }
     $process | Add-Member ScriptMethod WaitForExit { if ($args.Count) { $false } }
@@ -78,6 +84,11 @@ function New-ZapretComposedProfile {
     param($InstallPath,$VideoProfile,$VoiceProfile)
     $name = $fixture.Composition["$VideoProfile/$VoiceProfile"]
     [pscustomobject]@{ Supported = [bool]$name; Reason = ''; ProfileName = $name; Text = 'test data' }
+}
+function Get-Zapret2AutotuneSeeds {
+    param($InstallPath)
+    if ($fixture.Engine -ne 'Zapret2') { throw 'Requested zapret2 generation on another engine.' }
+    foreach ($name in $fixture.Seeds) { [pscustomobject]@{ Supported = $true; ProfileName = $name; Text = 'seed data' } }
 }
 function Import-ZapretStrategyText {
     param($Name,$Text)
@@ -187,7 +198,54 @@ try {
     $outcome = Invoke-ZmAutotune
     Assert-Equal $outcome.Status Direct 'direct repeated'
     Assert-Equal $fixture.Running $true 'direct comparison restores previous service'
-    'Passed 10 offline autotune worker scenarios.'
+    # A typical fresh zapret2 installation only has general.bat. A generated
+    # strategy must win both a temporary trial and a separate service recheck.
+    Reset-Fixture @('general.bat') 'Stopped' 'Zapret2'
+    $fixture.Seeds = @('seed-keep.bat','seed-discard.bat')
+    Set-Pass 'seed-keep.bat'
+    Set-Pass 'Повторная проверка · seed-keep.bat'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Applied 'zapret2 fresh package'
+    Assert-Equal $outcome.Profile 'seed-keep.bat' 'confirmed generated zapret2 profile'
+    Assert-Equal $fixture.Trials.Contains('winws2.exe/seed-keep.bat') $true 'winws2 for generated trial'
+    Assert-Equal $fixture.Checks.Contains('Повторная проверка · seed-keep.bat/Voice') $true 'fresh service voice recheck'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $directory 'seed-keep.bat'))) 'seed data' 'winning seed saved'
+    Assert-Equal ([IO.File]::Exists((Join-Path $directory 'seed-discard.bat'))) $false 'other seed cleaned'
+
+    # A seed from a previous run may be an installed profile. Cancelling a
+    # different generated finalist must preserve the previous seed and service.
+    Reset-Fixture @('general.bat','seed-keep.bat') 'Running' 'Zapret2'
+    $fixture.Seeds = @('seed-keep.bat','seed-cancel.bat')
+    Set-Pass 'seed-cancel.bat'
+    $fixture.CancelOn = 'Повторная проверка · seed-cancel.bat/Video'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Cancelled 'cancelled zapret2 verification'
+    Assert-Equal $fixture.Command '"C:\fixture\bin\winws2.exe" old' 'restored zapret2 command'
+    Assert-Equal $fixture.Running $true 'restored running zapret2'
+    Assert-Equal $fixture.Label old 'restored zapret2 label'
+    Assert-Equal ([IO.File]::Exists((Join-Path $directory 'seed-cancel.bat'))) $false 'cancelled seed deleted'
+    Assert-Equal ([IO.File]::Exists((Join-Path $directory 'seed-keep.bat'))) $true 'pre-existing seed retained'
+    Assert-Equal @($outcome.Candidates | Where-Object Profile -eq 'seed-keep.bat').Count 1 'deduplicated existing seed'
+
+    Reset-Fixture @('general.bat') 'Stopped' 'Zapret2'
+    $fixture.Seeds = @('seed-voice.bat')
+    $fixture.Responses['general.bat/Video'] = 'Pass'
+    $fixture.Responses['seed-voice.bat/Voice'] = 'Pass'
+    $fixture.Composition['general.bat/seed-voice.bat'] = 'combo-zapret2.bat'
+    Set-Pass 'combo-zapret2.bat'
+    Set-Pass 'Повторная проверка · combo-zapret2.bat'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Applied 'installed + generated zapret2 composition'
+    Assert-Equal $outcome.Profile 'combo-zapret2.bat' 'verified composed zapret2 winner'
+    Assert-Equal ([IO.File]::Exists((Join-Path $directory 'seed-voice.bat'))) $false 'temporary voice donor removed'
+    Assert-Equal ([IO.File]::Exists((Join-Path $directory 'combo-zapret2.bat'))) $true 'confirmed composition retained'
+
+    Reset-Fixture @('general.bat') 'Running' 'Zapret2'
+    $fixture.BadOriginal = $true
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Failed 'invalid original command rejected'
+    Assert-Equal $fixture.Stops 0 'failed preflight must never stop service'
+    'Passed 14 offline autotune worker scenarios.'
 } finally {
     foreach ($file in [IO.Directory]::EnumerateFiles($directory)) { [IO.File]::Delete($file) }
     [IO.Directory]::Delete($directory)

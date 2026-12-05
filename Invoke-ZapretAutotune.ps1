@@ -130,18 +130,20 @@ function Test-AutotuneComplete {
 
 function Invoke-AutotuneTrial {
     param($Candidate, [ValidateSet('Both','Video','Voice')][string]$Kind)
+    Assert-ZmAutotuneActive -CancellationPath $CancellationPath
+    Assert-AutotuneNetwork
+    Assert-ZapretNoOtherEngine
     $process = $null
     try {
-        Assert-ZmAutotuneActive -CancellationPath $CancellationPath
         $arguments = Read-ZapretProfileArguments $snapshot.InstallPath $Candidate.Profile
         # Use the installed profile's complete capture filters, including its UDP filters.
         $process = Start-Process -FilePath $binary -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $binary) -PassThru -WindowStyle Hidden
-        if ($process.WaitForExit(650)) { throw "winws завершился с кодом $($process.ExitCode)." }
+        if ($process.WaitForExit(650)) { throw "$([IO.Path]::GetFileName($binary)) завершился с кодом $($process.ExitCode)." }
         Set-AutotuneMeasurements $Candidate @(Get-AutotuneMeasurements $plan) $requiredControls
         if ($Candidate.Control -eq 'Pass') {
             Invoke-AutotuneApplicationChecks $Candidate $Candidate.Profile -Kind $Kind
         }
-        if ($process.HasExited) { throw "winws завершился с кодом $($process.ExitCode)." }
+        if ($process.HasExited) { throw "$([IO.Path]::GetFileName($binary)) завершился с кодом $($process.ExitCode)." }
     } catch [OperationCanceledException] { throw }
     catch {
         Assert-ZmAutotuneActive -CancellationPath $CancellationPath
@@ -213,7 +215,7 @@ function Confirm-AutotuneProfile {
     return $false
 }
 
-function Get-AutotuneComposedFile {
+function Get-AutotuneGeneratedFile {
     param($Composition)
     $name = $Composition.ProfileName
     $path = Join-Path $snapshot.InstallPath $name
@@ -240,22 +242,22 @@ function Invoke-ZmAutotune {
     $restore = $false
     $created = [Collections.Generic.List[string]]::new()
     try {
-        if ($snapshot.PSObject.Properties['Engine'] -and $snapshot.Engine -eq 'Zapret2') { throw 'Для Zapret 2 используйте «Проверить стратегии…».' }
-        if (-not $snapshot.InstallPath -or -not $snapshot.Profiles.Count) { throw 'Не найдены установленные профили zapret.' }
+        $zapret2 = $snapshot.Engine -eq 'Zapret2'
+        if (-not $snapshot.InstallPath -or (-not $zapret2 -and -not $snapshot.Profiles.Count)) { throw 'Не найдены установленные профили zapret.' }
         if ($snapshot.ServiceStatus -notin 'Missing','Running','Stopped') { throw 'Дождитесь устойчивого состояния службы zapret.' }
-        $binary = Join-Path $snapshot.InstallPath 'bin\winws.exe'
+        $binary = Get-ZapretEngineBinaryPath $snapshot.InstallPath
         Assert-ZapretTrustedWinws -Path $binary
         if ($snapshot.ServiceStatus -ne 'Missing') {
             # Refuse to interrupt a service whose exact previous command cannot be restored.
-            if ($snapshot.ServiceCommand -notmatch '^\s*(?:"(?<exe>[^"]+)"|(?<exe>[^\s"]+))(?=\s|$)') { throw 'Неизвестная команда установленной службы zapret.' }
-            Assert-ZapretTrustedWinws -Path $Matches.exe
+            Assert-ZapretTrustedServiceCommand $snapshot.ServiceCommand
         }
         $originalLabel = Get-AutotuneLabel
         Assert-ZmAutotuneActive -CancellationPath $CancellationPath
         Assert-AutotuneNetwork
+        Assert-ZapretNoOtherEngine -AllowManaged
         $restore = $true
         Set-ZapretServiceRunning $false
-        if (Get-Process -Name winws,winws2 -ErrorAction SilentlyContinue) { throw 'Закройте отдельно запущенный winws перед автоподбором.' }
+        Assert-ZapretNoOtherEngine
 
         Write-AutotuneProgress 'Проверяю исходное соединение без zapret'
         $plan = Get-AutotunePlan
@@ -281,7 +283,19 @@ function Invoke-ZmAutotune {
             }
         }
 
-        $result.Candidates = @(foreach ($name in $snapshot.Profiles) { New-AutotuneCandidate $name })
+        $names = @($snapshot.Profiles)
+        if ($zapret2) {
+            Write-AutotuneProgress 'Готовлю варианты стратегий Zapret 2'
+            foreach ($seed in (Get-Zapret2AutotuneSeeds -InstallPath $snapshot.InstallPath)) {
+                Assert-ZmAutotuneActive -CancellationPath $CancellationPath
+                if ($seed.Supported) {
+                    $name = Get-AutotuneGeneratedFile $seed
+                    if ($name -notin $names) { $names += $name }
+                }
+            }
+            if (-not $names.Count) { throw 'Не удалось подготовить ни одной совместимой стратегии Zapret 2.' }
+        }
+        $result.Candidates = @(foreach ($name in $names) { New-AutotuneCandidate $name })
         $index = 0
         foreach ($candidate in $result.Candidates) {
             Assert-ZmAutotuneActive -CancellationPath $CancellationPath
@@ -308,7 +322,7 @@ function Invoke-ZmAutotune {
                 $result.Compositions += $pair
                 if (-not $combo.Supported) { continue }
                 if (-not $seenCombinations.Add($combo.ProfileName)) { $pair.Detail = 'Такая комбинация уже проверена.'; continue }
-                $name = Get-AutotuneComposedFile $combo
+                $name = Get-AutotuneGeneratedFile $combo
                 $pair.Profile = $name
                 $alreadyTested = $result.Candidates | Where-Object Profile -eq $name | Select-Object -First 1
                 if ($alreadyTested) {
@@ -326,8 +340,6 @@ function Invoke-ZmAutotune {
                 }
                 if ((Test-AutotuneComplete $pair.Trial) -and (Confirm-AutotuneProfile $name)) { return $result }
                 $pair.Detail = 'Комбинация не прошла итоговую проверку.'
-                $path = Join-Path $snapshot.InstallPath $name
-                if ($created.Contains($path)) { [IO.File]::Delete($path); [void]$created.Remove($path) }
             }
         }
         $videoConfirmed = if ($video.Count) { $video[0].Profile } elseif ($result.Baseline.Video.Status -eq 'Pass') { 'без zapret' } else { 'не подтверждено' }

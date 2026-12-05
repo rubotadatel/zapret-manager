@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '2.2.0',
+    [version]$AppVersion = '2.2.1',
     [object]$AdminSession,
     [object]$UpdateController,
     [switch]$SkipAutomaticManagerUpdate
@@ -47,7 +47,7 @@ foreach ($name in @(
     'CheckUpdatesButton', 'ThirdPartyNoticesButton', 'UpdatesSummary', 'ZapretInstalledText', 'ZapretLatestText', 'TgInstalledText', 'TgLatestText',
     'CheckAppUpdateButton', 'InstallAppUpdateButton', 'AutoInstallAppUpdate', 'AppReleaseButton',
     'AppVersionText', 'AppUpdateStatus', 'AppUpdateDigest', 'AppUpdateNotice', 'AutoInstallZapretUpdate', 'AutoInstallTgUpdate',
-    'InstallZapretButton', 'RemoveZapretButton', 'InstallTgButton', 'RemoveTgButton', 'ZapretReleaseButton', 'TgReleaseButton',
+    'InstallZapret2Button', 'Zapret2InstalledText', 'Zapret2PackageInfo', 'InstallZapretButton', 'RemoveZapretButton', 'InstallTgButton', 'RemoveTgButton', 'ZapretReleaseButton', 'TgReleaseButton',
     'DnsAdapterPicker', 'DnsCurrentText', 'DnsGoogle', 'DnsCloudflare', 'DnsYandex', 'DnsAutomatic',
     'DnsGoogleAddresses', 'DnsCloudflareAddresses', 'DnsYandexAddresses', 'ApplyDnsButton', 'RefreshDnsButton',
     'StatusText', 'BusyProgress', 'AdminAccessPanel', 'AdminAccessMessage', 'RequestAdminAccessButton', 'AdminAccessReady'
@@ -134,7 +134,7 @@ $script:pageTitles = @{ Home = 'Главная'; Vpn = 'VPN'; Tests = 'Тест�
 $script:lastAutotune = $null
 $script:testActions = @('Switch', 'TestActive', 'TestAll', 'Autotune')
 $script:adminActions = @('Switch', 'TestAll', 'Autotune', 'StartZapret', 'StopZapret', 'StopBoth',
-    'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine')
+    'InstallZapret2', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine')
 $script:operationMessages = @{
     SelectZapretEngine = 'Подготавливаю выбранный движок…'
     TestActive = 'Проверяю активный профиль через физический адаптер…'
@@ -148,6 +148,7 @@ $script:operationMessages = @{
     CheckUpdates = 'Проверяю релизы Flowseal…'
     CheckAppUpdate = 'Проверяю выпуски Zapret Manager на GitHub…'
     InstallZapret = 'Устанавливаю релиз zapret…'
+    InstallZapret2 = 'Проверяю и устанавливаю файлы Zapret 2…'
     InstallTgWsProxy = 'Устанавливаю релиз TgWs Proxy…'
     AutoUpdateZapret = 'Обновляю Zapret…'
     SaveZapretList = 'Сохраняю список Zapret…'
@@ -623,9 +624,9 @@ function Set-DashboardButtons {
     $script:controls.SelectZapret1Button.IsEnabled = $idle -and $hasState -and (-not $classic -or -not $zapretFolder)
     $script:controls.SelectZapret2Button.IsEnabled = $idle -and $hasState -and ($classic -or -not $zapretFolder)
     $script:controls.EngineStatusText.Text = if (-not $zapretFolder) { 'Выберите движок для установки' } elseif ($classic) { 'Выбран Zapret' } else { 'Выбран Zapret 2' }
-    $script:controls.AutotuneButton.Visibility = if ($classic) { 'Visible' } else { 'Collapsed' }
-    $script:controls.AutotuneButton.IsEnabled = $idle -and $hasProfiles -and $classic
-    $script:controls.AutotuneResultsButton.Visibility = if ($classic -and $script:lastAutotune) { 'Visible' } else { 'Collapsed' }
+    $canAutotune = $hasProfiles -or (-not $classic -and [bool]$zapretFolder)
+    $script:controls.AutotuneButton.IsEnabled = $idle -and $canAutotune
+    $script:controls.AutotuneResultsButton.Visibility = if ($script:lastAutotune) { 'Visible' } else { 'Collapsed' }
     $script:controls.AutotuneResultsButton.IsEnabled = $idle
     $testing = Test-StrategyTestOperation $script:run
     $cancelPending = $testing -and [IO.File]::Exists([string](Get-PropertyValue $script:run 'CancelPath'))
@@ -648,12 +649,13 @@ function Set-DashboardButtons {
     $script:controls.TestsOpenFolderButton.ToolTip = $zapretFolder
     $script:controls.TestsImportStrategyButton.IsEnabled = $idle -and [bool]$zapretFolder
     $script:controls.TestsEditListsButton.IsEnabled = $idle -and [bool]$zapretFolder
-    $script:controls.TestsActions.Visibility = if ($hasProfiles) { 'Visible' } else { 'Collapsed' }
+    $script:controls.TestsActions.Visibility = if ($canAutotune) { 'Visible' } else { 'Collapsed' }
     $script:controls.StrategyFolderPanel.Visibility = if ($zapretFolder) { 'Visible' } else { 'Collapsed' }
     $script:controls.TestsResultsPanel.Visibility = if ($hasProfiles) { 'Visible' } else { 'Collapsed' }
     $script:controls.TestsEmptyPanel.Visibility = if ($hasProfiles) { 'Collapsed' } else { 'Visible' }
     $script:controls.TestsEmptyTitle.Text = if ($zapretFolder) { 'Нет профилей для проверки' } else { 'Zapret ещё не установлен' }
-    $script:controls.TestsEmptyDetails.Text = if ($zapretFolder) { 'Откройте папку zapret и добавьте совместимый профиль .bat.' }
+    $script:controls.TestsEmptyDetails.Text = if (-not $classic -and $zapretFolder) { 'Импортируйте стратегию или запустите «Автоподбор и генерация», чтобы проверить встроенные варианты Zapret 2.' }
+        elseif ($zapretFolder) { 'Откройте папку zapret и добавьте совместимый профиль .bat.' }
         else { 'Выберите движок вверху, чтобы установить его и открыть список стратегий.' }
     $script:controls.TestsInstallButton.Visibility = if ($zapretFolder) { 'Collapsed' } else { 'Visible' }
     $script:controls.TestsInstallButton.IsEnabled = $operationsReady -and -not $zapretFolder
@@ -665,6 +667,12 @@ function Set-DashboardButtons {
     $script:controls.StopBothButton.Visibility = if ((Get-PropertyValue $zapret 'Running') -or $tgRunning) { 'Visible' } else { 'Collapsed' }
     $script:controls.CheckUpdatesButton.IsEnabled = $operationsReady
     $script:controls.InstallZapretButton.IsEnabled = $operationsReady -and (Test-ReleaseAvailable 'Zapret')
+    $zapret2Installed = [bool](Get-PropertyValue $script:state 'Zapret2Path')
+    $script:controls.InstallZapret2Button.IsEnabled = $operationsReady -and $hasState
+    $script:controls.InstallZapret2Button.Content = if ($zapret2Installed) { 'Проверить установку' } else { 'Установить Zapret 2' }
+    $script:controls.Zapret2InstalledText.Text = if (-not $hasState) { 'Состояние установки недоступно' }
+        elseif (-not $zapret2Installed) { 'Не установлен' } elseif ($classic) { 'Установлен. Выбрать движок можно во вкладке «Тесты».' }
+        else { 'Установлен и выбран во вкладке «Тесты».' }
     $script:controls.InstallTgButton.IsEnabled = $operationsReady -and (Test-ReleaseAvailable 'TgWsProxy')
     $script:controls.RemoveZapretButton.IsEnabled = $operationsReady -and $classic -and $zapretInstalled
     $script:controls.RemoveTgButton.IsEnabled = $operationsReady -and $tgInstalled
@@ -1051,7 +1059,7 @@ function Update-AppUpdateControls {
     $checking = $null -ne $script:appUpdateRun
     $canInstall = $null -ne $UpdateController -and $null -ne $script:appUpdate
     $componentAction = (Get-PropertyValue $script:run 'Action') -in @(
-        'CheckUpdates', 'InstallZapret', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy')
+        'CheckUpdates', 'InstallZapret2', 'InstallZapret', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy')
     $script:controls.CheckAppUpdateButton.IsEnabled = -not ($checking -or $installing -or $script:manualAppInstallPending)
     $script:controls.InstallAppUpdateButton.Visibility = if ($canInstall) { 'Visible' } else { 'Collapsed' }
     $script:controls.InstallAppUpdateButton.IsEnabled = $canInstall -and
@@ -1513,7 +1521,7 @@ function Update-Dashboard {
 function Start-ManagerAction {
     param(
         [ValidateSet('Switch', 'TestActive', 'TestAll', 'Autotune', 'RepairMedia', 'StartZapret', 'StopZapret',
-            'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth', 'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallTgWsProxy',
+            'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth', 'CheckUpdates', 'CheckAppUpdate', 'InstallZapret2', 'InstallZapret', 'InstallTgWsProxy',
             'AutoUpdateZapret', 'AutoUpdateTgWsProxy', 'RemoveZapret', 'RemoveTgWsProxy', 'SetDns',
             'VpnRefresh', 'VpnPing', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine')]
         [string]$Action,
@@ -1745,7 +1753,7 @@ function Receive-ManagerAction {
         Update-ManagerStatus
         Update-VpnStatus
         if ($operation.Action -in $script:testActions -or $operation.Action -in @(
-            'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SaveZapretList', 'ImportZapretStrategy', 'SelectZapretEngine')) {
+            'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret2', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SaveZapretList', 'ImportZapretStrategy', 'SelectZapretEngine')) {
             Update-Dashboard
         }
         if ($operation.Action -eq 'SetDns') { Update-DnsPage }
@@ -1826,6 +1834,8 @@ try {
     Import-Module (Join-Path $appDirectory 'ZapretManager.Profiles.psm1') -ErrorAction Stop
     $script:modulesLoaded = $true
     $script:reportPath = Get-ZapretDataPath
+    $bundledZapret2 = Get-ZapretBundledRelease -Product Zapret2
+    if ($bundledZapret2) { $script:controls.Zapret2PackageInfo.Text = "Встроенный пакет версии $($bundledZapret2.Version)." }
     foreach ($release in Get-ZapretManagerReleaseOffers -BundledOnly) {
         $script:releases[$release.Product] = $release
     }
@@ -1947,6 +1957,7 @@ $script:controls.TestsEditListsButton.Add_Click({
     } catch { Set-UiStatus ($_.Exception.GetBaseException().Message) -Failure }
 })
 $script:controls.ThirdPartyNoticesButton.Add_Click({ Open-ThirdPartyNotices })
+$script:controls.InstallZapret2Button.Add_Click({ Start-ManagerAction -Action InstallZapret2 })
 $script:controls.InstallZapretButton.Add_Click({ Confirm-ComponentAction -Product Zapret })
 $script:controls.InstallTgButton.Add_Click({ Confirm-ComponentAction -Product TgWsProxy })
 $script:controls.RemoveZapretButton.Add_Click({ Confirm-ComponentAction -Product Zapret -Remove })
@@ -2052,7 +2063,9 @@ $script:controls.TestAllButton.Add_Click({
 $script:controls.StopStrategyTestButton.Add_Click({ Request-StopStrategyTest })
 $script:controls.AutotuneButton.Add_Click({
     if (-not (Confirm-StrategyTestConnection)) { return }
-    $text = 'Менеджер переключит стратегии, откроет ролик YouTube и попросит проверить звонок Discord. Если видео и голос заработают на разных профилях, менеджер попробует собрать общую стратегию и проверит её повторно. При успехе он включит подтверждённый профиль. При отмене вернёт прежнее состояние.'
+    $intro = if ((Get-PropertyValue $script:state 'Engine') -eq 'Zapret2') { 'Менеджер проверит стратегии Zapret 2, включая сгенерированные варианты.' }
+        else { 'Менеджер проверит стратегии классического Zapret.' }
+    $text = "$intro Для проверки менеджер откроет ролик YouTube и попросит проверить звонок Discord. Если видео и голос заработают на разных профилях, менеджер попробует собрать общую стратегию и проверит её повторно. При успехе он включит подтверждённый профиль. При отмене вернёт прежнее состояние."
     $answer = [Windows.MessageBox]::Show($script:window, $text, 'Начать автоподбор?',
         [Windows.MessageBoxButton]::OKCancel, [Windows.MessageBoxImage]::Information)
     if ($answer -eq [Windows.MessageBoxResult]::OK) { Start-ManagerAction -Action Autotune }

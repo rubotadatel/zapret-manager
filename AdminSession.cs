@@ -484,6 +484,7 @@ internal static partial class Launcher
             case "StartZapret":
             case "StopZapret":
             case "StopBoth":
+            case "InstallZapret2":
             case "RemoveZapret":
             case "VpnDisconnect":
                 break;

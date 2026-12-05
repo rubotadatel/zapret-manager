@@ -38,35 +38,54 @@ function Assert-Zapret2ProtectedItem {
     }
 }
 
-function Assert-Zapret2Files {
-    param([string]$Directory)
-    foreach ($file in $script:files.Keys) {
+function Get-Zapret2MissingItems {
+    param([string]$Directory, [switch]$CheckProtection, [switch]$IncludeDefaults)
+
+    $folders = @('bin', 'lua', 'docs', 'lists')
+    $items = $folders + @($script:files.Keys)
+    if ($IncludeDefaults) { $items += 'general.bat', 'lists\list-general-user.txt' }
+    foreach ($file in $items) {
         $path = Join-Path $Directory $file
-        $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
-        if ($digest -ine $script:files[$file]) { throw "Файл zapret2 отличается от официальной версии. $file" }
+        try { $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { $file; continue }
+        if ($item.PSIsContainer -ne ($file -in $folders)) { throw "Некорректный тип файла или папки Zapret 2. $file" }
+        if ($CheckProtection) { Assert-Zapret2ProtectedItem $path }
+        if ($script:files.Contains($file)) {
+            $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
+            if ($digest -ine $script:files[$file]) { throw "Файл zapret2 отличается от официальной версии. $file" }
+        }
     }
     foreach ($directoryName in 'bin', 'lua') {
-        foreach ($file in [IO.Directory]::EnumerateFileSystemEntries((Join-Path $Directory $directoryName))) {
+        $folder = Join-Path $Directory $directoryName
+        if (-not [IO.Directory]::Exists($folder)) { continue }
+        foreach ($file in [IO.Directory]::EnumerateFileSystemEntries($folder)) {
             $key = Join-Path $directoryName ([IO.Path]::GetFileName($file))
             if (-not $script:files.Contains($key)) { throw "Посторонний файл в рабочей папке zapret2. $key" }
         }
     }
 }
 
-function Assert-Zapret2Package {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$InstallPath)
+function Assert-Zapret2Files {
+    param([string]$Directory, [switch]$CheckProtection)
+    $missing = @(Get-Zapret2MissingItems $Directory -CheckProtection:$CheckProtection)
+    if ($missing.Count) { throw ('В пакете Zapret 2 отсутствует ' + ($missing -join ', ') + '.') }
+}
+
+function Assert-Zapret2Location {
+    param([string]$InstallPath)
     $canonical = Get-Zapret2InstallPath
     if ([IO.Path]::GetFullPath($InstallPath) -ine $canonical) { throw 'Выберите пакет zapret2, установленный менеджером.' }
     $parent = [IO.Path]::GetDirectoryName($canonical)
     foreach ($directory in ([IO.Path]::GetDirectoryName($parent)), $parent, $canonical) {
         Assert-Zapret2ProtectedItem $directory
     }
-    foreach ($directory in 'bin', 'lua', 'docs', 'lists') {
-        Assert-Zapret2ProtectedItem (Join-Path $canonical $directory)
-    }
-    foreach ($file in $script:files.Keys) { Assert-Zapret2ProtectedItem (Join-Path $canonical $file) }
-    Assert-Zapret2Files $canonical
+}
+
+function Assert-Zapret2Package {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$InstallPath)
+    Assert-Zapret2Location $InstallPath
+    Assert-Zapret2Files $InstallPath -CheckProtection
 }
 
 function Expand-Zapret2Package {
@@ -97,9 +116,11 @@ function Install-Zapret2Package {
     param()
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Встроенной версии zapret2 требуется 64-разрядная Windows.' }
     $destination = Get-Zapret2InstallPath
-    if ([IO.Directory]::Exists($destination)) {
-        Assert-Zapret2Package $destination
-        return $destination
+    $existing = [IO.Directory]::Exists($destination)
+    if ($existing) {
+        Assert-Zapret2Location $destination
+        $missing = @(Get-Zapret2MissingItems $destination -CheckProtection -IncludeDefaults)
+        if (-not $missing.Count) { return $destination }
     }
     $parent = [IO.Path]::GetDirectoryName($destination)
     Assert-Zapret2ProtectedItem ([IO.Path]::GetDirectoryName($parent))
@@ -116,10 +137,25 @@ function Install-Zapret2Package {
         }
         $package = Join-Path $stage 'package'
         Expand-Zapret2Package -Archive $archive -Destination $package
-        try { [IO.Directory]::Move($package, $destination) }
-        catch [IO.IOException] {
-            # A concurrent installer may have atomically published the same verified package.
-            if (-not [IO.Directory]::Exists($destination)) { throw }
+        if ($existing) {
+            # Reuse verified stock bytes and preserve user profiles and lists. Each file
+            # moves into place atomically so an interrupted repair can be retried.
+            foreach ($relative in $missing) {
+                $source = Join-Path $package $relative
+                $target = Join-Path $destination $relative
+                if ([IO.Directory]::Exists($source)) {
+                    [void][IO.Directory]::CreateDirectory($target)
+                    Assert-Zapret2ProtectedItem $target
+                } else {
+                    try { [IO.File]::Move($source, $target) }
+                    catch [IO.IOException] { if (-not [IO.File]::Exists($target)) { throw } }
+                }
+            }
+        } else {
+            try { [IO.Directory]::Move($package, $destination) }
+            catch [IO.IOException] {
+                if (-not [IO.Directory]::Exists($destination)) { throw }
+            }
         }
         Assert-Zapret2Package $destination
         $destination

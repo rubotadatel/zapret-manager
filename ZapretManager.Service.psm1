@@ -367,4 +367,4 @@ function Select-ZapretEngine {
 
 Export-ModuleMember -Function Read-ZapretProfileArguments, Assert-ZapretTrustedWinws, Get-ZapretServiceCommandLine, Set-ZapretServiceCommand,
     Set-ZapretServiceRunning, Set-ZapretProfileLabel, Register-ZapretService, Unregister-ZapretService, Switch-ZapretProfile,
-    Select-ZapretEngine, Get-ZapretEngineBinaryPath, Assert-ZapretNoOtherEngine
+    Select-ZapretEngine, Get-ZapretEngineBinaryPath, Assert-ZapretNoOtherEngine, Assert-ZapretTrustedServiceCommand

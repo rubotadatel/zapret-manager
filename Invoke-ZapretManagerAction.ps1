@@ -236,7 +236,7 @@ try {
     if (-not $current.InstallPath) {
         throw 'The zapret package was not found.'
     }
-    if ($current.Engine -eq 'Zapret2' -and $Action -in 'Autotune', 'RepairMedia') {
+    if ($current.Engine -eq 'Zapret2' -and $Action -eq 'RepairMedia') {
         throw 'Эта операция доступна только для классического zapret.'
     }
     if ($Action -ne 'TestActive' -and -not $isElevated) {

@@ -1139,6 +1139,23 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,14,0">
+                                    <TextBlock Text="Zapret 2" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock x:Name="Zapret2InstalledText" Text="Установка проверяется…"
+                                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,9,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                    <TextBlock x:Name="Zapret2PackageInfo" Text="Встроенный пакет для Windows x64."
+                                               Style="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <Button x:Name="InstallZapret2Button" Grid.Column="1" VerticalAlignment="Center"
+                                        Content="Установить Zapret 2" Style="{StaticResource PrimaryButton}" IsEnabled="False"/>
+                            </Grid>
+                        </Border>
                         <Border Style="{StaticResource Panel}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -1392,7 +1409,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Что делает «Автоподбор и генерация»?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Менеджер проверяет видео YouTube в отдельном окне браузера. Для проверки голоса подключитесь к звонку Discord и отметьте, слышите ли вы друг друга. Если видео и голос заработали на разных стратегиях, менеджер попробует объединить их совместимые правила и перепроверит результат. Подробности откроются по кнопке «Итоги подбора»."
+                                    <TextBlock Text="Выберите Zapret или Zapret 2 во вкладке «Тесты» и отключите VPN. Для Zapret 2 менеджер может сгенерировать варианты и при первом запуске. Он проверяет видео YouTube в отдельном окне браузера. Для проверки голоса подключитесь к звонку Discord и отметьте, слышите ли вы друг друга. Если видео и голос заработали на разных стратегиях, менеджер попробует объединить их совместимые правила и перепроверит результат. Подробности откроются по кнопке «Итоги подбора»."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как остановить проверку стратегий?" Style="{StaticResource FaqQuestion}">
@@ -1400,7 +1417,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как добавить свою стратегию или изменить список доменов?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Во вкладке «Тесты» выберите Zapret или Zapret 2 и нажмите «Импортировать стратегию». Для обоих движков подходят совместимые .bat и .cmd, для Zapret 2 также можно импортировать файл аргументов .txt или .conf. Профили и результаты каждого движка хранятся отдельно. Через «Редактор lists» можно изменить списки выбранного движка."
+                                    <TextBlock Text="Zapret 2 можно заранее установить из встроенного пакета во вкладке «Обновления». Во вкладке «Тесты» выберите движок и нажмите «Импортировать стратегию». Для обоих движков подходят совместимые .bat и .cmd, для Zapret 2 также можно импортировать файл аргументов .txt или .conf. Профили и результаты каждого движка хранятся отдельно. Через «Редактор lists» можно изменить списки выбранного движка."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Где найти Game Filter, IPSet и проверку обновлений из service.bat?" Style="{StaticResource FaqQuestion}">

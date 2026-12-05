@@ -35,6 +35,47 @@ try {
     catch { if ($_.Exception.Message -notmatch 'zapret-lib\.lua') { throw }; $detected = $true }
     if (-not $detected) { throw 'Modified Lua library was accepted.' }
     Write-Output 'Verified archive, runtime hashes, default profile and detection of modified Lua.'
+
+    # Only the canonical Program Files path and its admin ACL are substituted.
+    # The real installer, bundled archive, staging and final verification run.
+    $managed = Join-Path $scratch.FullName 'Manager\zapret2-1.0.8'
+    & $packageModule {
+        param($path, $boundary)
+        $script:fixtureInstallPath = $path
+        $script:fixtureBoundary = $boundary
+        function script:Get-Zapret2InstallPath { $script:fixtureInstallPath }
+        function script:Assert-Zapret2ProtectedItem ([string]$Path) {
+            $full = [IO.Path]::GetFullPath($Path)
+            $item = Get-Item -LiteralPath $full -Force -ErrorAction Stop
+            if (($full -ine $script:fixtureBoundary -and -not $full.StartsWith($script:fixtureBoundary + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Outside fixture: $Path" }
+        }
+    } $managed $scratch.FullName
+    if ((Install-Zapret2Package) -cne $managed) { throw 'Unexpected first installation path.' }
+    $installedExe = Join-Path $managed 'bin\winws2.exe'
+    $installedTime = [IO.File]::GetLastWriteTimeUtc($installedExe)
+    $custom = Join-Path $managed 'custom.bat'
+    $userList = Join-Path $managed 'lists\list-general-user.txt'
+    [IO.File]::WriteAllText($custom, '@rem User strategy')
+    [IO.File]::WriteAllText($userList, 'example.org')
+    if ((Install-Zapret2Package) -cne $managed -or [IO.File]::GetLastWriteTimeUtc($installedExe) -ne $installedTime) {
+        throw 'A repeated installation replaced working binaries.'
+    }
+    [IO.File]::Delete((Join-Path $managed 'docs\LICENSE.txt'))
+    [IO.Directory]::Delete((Join-Path $managed 'docs'))
+    [IO.File]::Delete((Join-Path $managed 'lua\zapret-lib.lua'))
+    if ((Install-Zapret2Package) -cne $managed) { throw 'Incomplete install did not recover.' }
+    Assert-Zapret2Package $managed
+    if ([IO.File]::ReadAllText($custom) -cne '@rem User strategy' -or [IO.File]::ReadAllText($userList) -cne 'example.org') {
+        throw 'Repair changed custom profiles or lists.'
+    }
+    $tampered = Join-Path $managed 'lua\zapret-lib.lua'
+    [IO.File]::AppendAllText($tampered, 'changed')
+    [IO.File]::Delete($installedExe)
+    $rejected = $false
+    try { $null = Install-Zapret2Package } catch { if ($_.Exception.Message -notmatch 'zapret-lib\.lua') { throw }; $rejected = $true }
+    if (-not $rejected -or [IO.File]::Exists($installedExe)) { throw 'Repair proceeded with an altered Lua runtime.' }
+    Write-Output 'Verified first install, idempotence, repair of missing files/directories, custom data preservation and refusal of modified runtime.'
 } finally {
     if ($scratch.Parent.FullName -ieq $scratchBase -and $scratch.Name -match '\AZapret2-qa-[a-f0-9]{32}\z' -and
         -not ($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -55,6 +96,19 @@ if ($ManagerExecutable) {
         $product = $method.Invoke($null, [object[]]@('Invoke-ZapretManagerOperations.ps1', $options, $case.Admin))
         if ($product -cne $case.Product) { throw "Incorrect embedded resource selected for $($case.Engine)." }
     }
+    foreach ($elevated in $false,$true) {
+        $options = [string[]]@('-Action', 'InstallZapret2')
+        $product = $method.Invoke($null, [object[]]@('Invoke-ZapretManagerOperations.ps1', $options, $elevated))
+        if (($elevated -and $product -cne 'Zapret2') -or (-not $elevated -and $null -ne $product)) {
+            throw 'Incorrect embedded resource for standalone installation.'
+        }
+    }
+    $broker = $assembly.GetType('Launcher').GetMethod('TryBuildAdminWorkerArguments', [Reflection.BindingFlags]'NonPublic,Static')
+    $fields = [string[]]@('InstallZapret2', [guid]::NewGuid().ToString('N'), '', '', '0', '', '', '', '')
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $call = [object[]]@($fields, $sid, $null, $null, $null)
+    if (-not $broker.Invoke($null, $call) -or $call[2] -cne 'Invoke-ZapretManagerOperations.ps1' -or
+        $call[3].Count -ne 6 -or $call[3][1] -cne 'InstallZapret2' -or $null -ne $call[4]) { throw 'Wrong standalone install worker route.' }
     if ('ZapretManager.Offline.Zapret2' -notin $assembly.GetManifestResourceNames()) { throw 'Missing embedded zapret2 archive.' }
     Write-Output 'Verified packaged EXE resources and worker routing for both engines.'
 }

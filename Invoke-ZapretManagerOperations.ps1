@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('StartZapret', 'StopZapret', 'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth',
-        'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy',
+        'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallZapret2', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy',
         'RemoveZapret', 'RemoveTgWsProxy', 'SetDns', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine',
         'VpnRefresh', 'VpnConnect', 'VpnDisconnect', 'VpnPing')]
     [string]$Action,
@@ -44,7 +44,7 @@ try {
         'VpnRefresh', 'VpnPing') {
         throw 'Это действие выполняется из обычного запуска Zapret Manager.'
     }
-    if ($Action -in 'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'AutoUpdateZapret',
+    if ($Action -in 'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'InstallZapret2', 'AutoUpdateZapret',
         'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine') {
         if (-not $elevated) {
             throw 'Для этого действия нужны права администратора Windows.'
@@ -56,6 +56,11 @@ try {
         if (-not $locked) { throw 'Zapret Manager уже выполняет другое действие.' }
     }
     switch ($Action) {
+        'InstallZapret2' {
+            Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
+            Install-Zapret2Package | Out-Null
+            $outcome.Message = 'Пакет Zapret 2 готов. Выберите движок во вкладке «Тесты».'
+        }
         'SelectZapretEngine' {
             if (-not $Engine) { throw 'Выберите движок Zapret.' }
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Service.psm1') -ErrorAction Stop
