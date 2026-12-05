@@ -19,6 +19,7 @@ function Get-ZapretState {
     $engine = 'Zapret1'
     $classic = $null
     $v2 = Get-Zapret2InstallPath
+    $legacy = Get-Zapret2LegacyPath
 
     if ($null -ne $registry) {
         try {
@@ -37,7 +38,7 @@ function Get-ZapretState {
             if ([IO.Path]::GetFileName($executable) -ieq 'winws2.exe') { $engine = 'Zapret2' }
             $directory = [IO.Path]::GetDirectoryName($executable)
             $candidate = if ([IO.Path]::GetFileName($directory) -ieq 'bin') { [IO.Path]::GetDirectoryName($directory) } else { $directory }
-            if (($engine -eq 'Zapret1' -or $candidate -ieq $v2) -and (Test-Path -LiteralPath $candidate -PathType Container)) {
+            if (($engine -eq 'Zapret1' -or $candidate -in @($v2, $legacy)) -and (Test-Path -LiteralPath $candidate -PathType Container)) {
                 $installPath = $candidate
             }
         }
@@ -61,7 +62,7 @@ function Get-ZapretState {
 
     if (-not $installPath -and $status -eq 'Missing') { $installPath = $classic }
     if ($installPath -and $engine -eq 'Zapret2') {
-        if ($installPath -ieq $v2) { $version = ([IO.Path]::GetFileName($v2) -replace '^zapret2-', '') }
+        $version = if ($installPath -ieq $legacy) { '1.0.8' } else { [IO.Path]::GetFileName($v2) -replace '^zapret2-flowseal-', '' }
     } elseif ($installPath) {
         $manager = Join-Path $installPath 'service.bat'
         $versionLine = Get-Content -LiteralPath $manager -TotalCount 40 -ErrorAction SilentlyContinue |
@@ -83,6 +84,7 @@ function Get-ZapretState {
 
     [pscustomobject]@{
         Engine = $engine
+        LegacyZapret2Selected = $engine -eq 'Zapret2' -and $installPath -ieq $legacy
         Zapret1Path = $classic
         Zapret2Path = $(if ([IO.File]::Exists((Join-Path $v2 'bin\winws2.exe'))) { $v2 })
         InstallPath = $installPath

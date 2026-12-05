@@ -58,8 +58,8 @@ try {
     switch ($Action) {
         'InstallZapret2' {
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
-            Install-Zapret2Package | Out-Null
-            $outcome.Message = 'Пакет Zapret 2 готов. Выберите движок во вкладке «Тесты».'
+            Install-Zapret2Package -Repair | Out-Null
+            $outcome.Message = 'Пакет Flowseal Zapret 2 готов. Выберите движок во вкладке «Тесты».'
         }
         'SelectZapretEngine' {
             if (-not $Engine) { throw 'Выберите движок Zapret.' }

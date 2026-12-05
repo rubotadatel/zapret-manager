@@ -119,9 +119,11 @@ function Assert-ZapretTrustedWinws {
     $location = [IO.Path]::GetFullPath($Path)
     if (-not [IO.File]::Exists($location)) { throw "Не найден исполняемый файл zapret. $location" }
     if ([IO.Path]::GetFileName($location) -ieq 'winws2.exe') {
-        $root = Get-Zapret2InstallPath
-        if ($location -ine (Join-Path $root 'bin\winws2.exe')) { throw 'Для zapret2 выберите пакет, установленный менеджером.' }
-        $null = Assert-Zapret2Package -InstallPath $root
+        $root = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($location))
+        if ($location -ine (Join-Path $root 'bin\winws2.exe')) { throw 'Выберите пакет Zapret 2 во вкладке «Тесты».' }
+        if ($root -ieq (Get-Zapret2InstallPath)) { $null = Assert-Zapret2Package -InstallPath $root }
+        elseif ($root -ieq (Get-Zapret2LegacyPath)) { $null = Assert-Zapret2LegacyPackage -InstallPath $root }
+        else { throw 'Для Zapret 2 выберите пакет Flowseal, установленный менеджером.' }
     }
 
     $trustedOwners = @(
@@ -156,7 +158,7 @@ function Assert-ZapretTrustedWinws {
 }
 
 function Assert-ZapretTrustedServiceCommand {
-    param([string]$Command)
+    param([string]$Command, [string]$Profile)
 
     if ($Command -notmatch '\A\s*(?:"(?<file>[^"\r\n]+)"|(?<file>[^\s"]+))(?=\s|\z)') {
         throw 'Не удалось определить исполняемый файл службы zapret.'
@@ -164,8 +166,12 @@ function Assert-ZapretTrustedServiceCommand {
     $binary = $Matches.file
     Assert-ZapretTrustedWinws -Path $binary
     if ([IO.Path]::GetFileName($binary) -ieq 'winws2.exe') {
-        $root = Get-Zapret2InstallPath
-        foreach ($file in (Get-ZapretProfileFiles $root)) {
+        $root = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($binary))
+        if (-not $Profile) { $Profile = Get-ZapretServiceValue $script:profileValue }
+        $files = Get-ZapretProfileFiles $root | Sort-Object -Property @{
+            Expression = { if ($_.Name -ieq $Profile -or $_.BaseName -ieq $Profile) { 0 } else { 1 } }
+        }
+        foreach ($file in $files) {
             try { $arguments = Read-ZapretProfileArguments $root $file.Name } catch { continue }
             if ($Command -ceq ('"' + (Join-Path $root 'bin\winws2.exe') + '" ' + $arguments)) { return }
         }
@@ -176,7 +182,7 @@ function Assert-ZapretTrustedServiceCommand {
 function Get-ZapretEngineBinaryPath {
     param([Parameter(Mandatory)][string]$InstallPath)
 
-    if ($InstallPath -ieq (Get-Zapret2InstallPath)) { return (Join-Path $InstallPath 'bin\winws2.exe') }
+    if ($InstallPath -in @((Get-Zapret2InstallPath), (Get-Zapret2LegacyPath))) { return (Join-Path $InstallPath 'bin\winws2.exe') }
     Join-Path $InstallPath 'bin\winws.exe'
 }
 
@@ -189,9 +195,9 @@ function Get-ZapretServiceCommandLine {
 }
 
 function Set-ZapretServiceCommand {
-    param([string]$Command)
+    param([string]$Command, [string]$Profile)
 
-    Assert-ZapretTrustedServiceCommand $Command
+    Assert-ZapretTrustedServiceCommand $Command $Profile
     Initialize-ZapretServiceApi
     [ZapretManager.ServiceConfiguration]::SetCommand($Command)
     if ((Get-ItemPropertyValue -LiteralPath $script:serviceKey -Name ImagePath -ErrorAction Stop) -cne $Command) {
@@ -219,7 +225,7 @@ function Assert-ZapretNoOtherEngine {
 }
 
 function Set-ZapretServiceRunning {
-    param([bool]$Running)
+    param([bool]$Running, [string]$Profile)
 
     $service = Get-Service -Name zapret -ErrorAction SilentlyContinue
     if ($null -eq $service) {
@@ -233,7 +239,7 @@ function Set-ZapretServiceRunning {
                 $key = Get-Item -LiteralPath $script:serviceKey -ErrorAction Stop
                 try { $command = [string]$key.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
                 finally { $key.Dispose() }
-                Assert-ZapretTrustedServiceCommand $command
+                Assert-ZapretTrustedServiceCommand $command $Profile
                 Start-Service -InputObject $service -ErrorAction Stop
             }
             $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(12))
@@ -278,7 +284,7 @@ function Set-ZapretProfileLabel {
 function Register-ZapretService {
     param([string]$Command, [string]$Profile)
 
-    Assert-ZapretTrustedServiceCommand $Command
+    Assert-ZapretTrustedServiceCommand $Command $Profile
     Initialize-ZapretServiceApi
     [ZapretManager.ServiceConfiguration]::Register($Command)
     try { Set-ZapretProfileLabel $Profile } catch {
@@ -291,6 +297,40 @@ function Unregister-ZapretService {
     Set-ZapretServiceRunning $false
     Initialize-ZapretServiceApi
     [ZapretManager.ServiceConfiguration]::Unregister()
+}
+
+function Assert-ZapretStableServiceState {
+    param($State)
+    if ($State.ServiceStatus -notin 'Missing', 'Running', 'Stopped') {
+        throw "Дождитесь, пока служба zapret запустится или остановится. Текущее состояние: $($State.ServiceStatus)."
+    }
+}
+
+function Restore-ZapretEngineConfiguration {
+    param($State, [string]$Command, [string]$Profile, [bool]$Registered, [bool]$ChangeAttempted)
+
+    $current = Get-ZapretState
+    Assert-ZapretStableServiceState $current
+    if ($current.ServiceStatus -eq 'Missing') {
+        if ($State.ServiceStatus -eq 'Missing') { return }
+        throw 'Во время переключения регистрация службы была удалена.'
+    }
+    $running = $current.Running
+    if ($current.ServiceCommand -cne $State.ServiceCommand) {
+        if ((-not $ChangeAttempted -and -not $Registered) -or $current.ServiceCommand -cne $Command) {
+            throw 'Команду службы изменил другой процесс. Проверьте выбранный движок.'
+        }
+        if ($Registered) { Unregister-ZapretService; return }
+        if ($running) { Set-ZapretServiceRunning $false; $running = $false }
+        try { Assert-ZapretTrustedServiceCommand $State.ServiceCommand $State.ActiveProfile } catch {
+            $reason = $_.Exception.Message
+            try { Set-ZapretProfileLabel $Profile } catch { $reason += " Не удалось записать название профиля: $($_.Exception.Message)" }
+            throw "Служба остановлена. Выбрана новая стратегия «$Profile». Вернуть прежнюю команду не удалось: $reason"
+        }
+        Set-ZapretServiceCommand $State.ServiceCommand $State.ActiveProfile
+    }
+    if ($running -ne $State.Running) { Set-ZapretServiceRunning $State.Running $State.ActiveProfile }
+    if ($current.ActiveProfile -cne $State.ActiveProfile) { Set-ZapretProfileLabel $State.ActiveProfile }
 }
 
 function Set-ZapretEngineConfiguration {
@@ -306,28 +346,23 @@ function Set-ZapretEngineConfiguration {
         } elseif ($State.ServiceCommand -cne $command) {
             Set-ZapretServiceRunning $false
             $changeAttempted = $true
-            Set-ZapretServiceCommand $command
+            Set-ZapretServiceCommand $command $Profile
         }
-        Set-ZapretServiceRunning $Running
+        Set-ZapretServiceRunning $Running $Profile
         Set-ZapretProfileLabel $Profile
     } catch {
-        if ($registered) {
-            Unregister-ZapretService
-        } elseif ($State.ServiceCommand) {
-            if ($changeAttempted) {
-                Set-ZapretServiceRunning $false
-                Set-ZapretServiceCommand $State.ServiceCommand
-            }
-            Set-ZapretServiceRunning $State.Running
-            Set-ZapretProfileLabel $State.ActiveProfile
+        $failure = $_
+        try { Restore-ZapretEngineConfiguration $State $Command $Profile $registered $changeAttempted } catch {
+            throw "$($failure.Exception.Message) $($_.Exception.Message)"
         }
-        throw
+        throw $failure
     }
 }
 
 function Switch-ZapretProfile {
     param([string]$Profile, $State)
 
+    Assert-ZapretStableServiceState $State
     if ($Profile -notin $State.Profiles) { throw "No installed profile matches $Profile." }
     $command = Get-ZapretServiceCommandLine $State.InstallPath $Profile
     Set-ZapretEngineConfiguration $command $Profile $State $true
@@ -337,7 +372,9 @@ function Select-ZapretEngine {
     param([Parameter(Mandatory)][ValidateSet('Zapret1', 'Zapret2')][string]$Engine)
 
     $state = Get-ZapretState
-    if ($state.Engine -eq $Engine -and $state.InstallPath -and $state.ServiceCommand) { return }
+    Assert-ZapretStableServiceState $state
+    $legacy = $state.Engine -eq 'Zapret2' -and $state.InstallPath -ieq (Get-Zapret2LegacyPath)
+    if (-not $legacy -and $state.Engine -eq $Engine -and $state.InstallPath -and $state.ServiceCommand) { return }
     if ($Engine -eq 'Zapret2') {
         $root = Install-Zapret2Package
     } elseif ($state.Zapret1Path) {
@@ -348,19 +385,26 @@ function Select-ZapretEngine {
     }
     $profiles = @(Get-ZapretProfileFiles $root | Sort-Object Name | Select-Object -ExpandProperty Name)
     if (-not $profiles.Count) { throw "В пакете $Engine нет стратегий." }
-    $profile = Get-ZapretServiceValue "ZapretManager.$Engine.Profile"
+    $profile = if ($legacy -and $Engine -eq 'Zapret2' -and $state.ActiveProfile -in $profiles) { $state.ActiveProfile }
+        else { Get-ZapretServiceValue "ZapretManager.$Engine.Profile" }
     if ($profile -notin $profiles) {
         $profile = if ('general.bat' -in $profiles) { 'general.bat' } else { $profiles[0] }
     }
     $command = Get-ZapretServiceCommandLine $root $profile
     if ($state.ServiceCommand) {
+        if ($state.Running) {
+            try { Assert-ZapretTrustedServiceCommand $state.ServiceCommand $state.ActiveProfile }
+            catch {
+                if (-not $legacy) { throw }
+                throw 'Старая служба Zapret 2 запущена с изменёнными файлами. Остановите её на главной странице, затем снова выберите Zapret 2 во вкладке «Тесты».'
+            }
+        }
         if ($state.ActiveProfile -in $state.Profiles) {
             Set-ItemProperty -LiteralPath $script:serviceKey -Name "ZapretManager.$($state.Engine).Profile" -Value $state.ActiveProfile -ErrorAction Stop
         }
         if ($state.Engine -eq 'Zapret1' -and $state.InstallPath) {
             Set-ItemProperty -LiteralPath $script:serviceKey -Name 'ZapretManager.Zapret1.Path' -Value $state.InstallPath -ErrorAction Stop
         }
-        if ($state.Running) { Assert-ZapretTrustedServiceCommand $state.ServiceCommand }
     }
     Set-ZapretEngineConfiguration $command $profile $state $state.Running
 }

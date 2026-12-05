@@ -50,6 +50,13 @@ function Get-FlowsealRelease {
     $route = if ($Tag) { "tags/$Tag" } else { 'latest' }
     try {
         $metadata = Invoke-FlowsealRequest "$endpoint/$route"
+        if ($Product -eq 'Zapret' -and -not $Tag -and $metadata.tag_name -notmatch '^v?1\.') {
+            $recent = Invoke-FlowsealRequest "$($endpoint)?per_page=50"
+            $metadata = $recent | Where-Object {
+                -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v?1\.\d{1,6}\.\d{1,6}$'
+            } | Select-Object -First 1
+            if (-not $metadata) { throw 'Не удалось найти выпуск классического Zapret в последних релизах.' }
+        }
     } catch {
         throw "Не удалось получить релиз Flowseal/$repo. $($_.Exception.Message)"
     }
@@ -97,7 +104,7 @@ function Get-FlowsealRelease {
         }
     }
     $note = if ($Product -eq 'Zapret' -and [version]$version -ge [version]'2.0') {
-        'Новая ветка zapret требует ручной установки. Откройте официальный релиз.'
+        'Для этой версии используйте карточку «Zapret 2» во вкладке «Обновления».'
     } elseif ($Product -eq 'Zapret' -and $architecture -eq 'ARM64') {
         'Совместимость пакета zapret с Windows ARM64 не подтверждена.'
     } elseif (-not $assetUrl) {

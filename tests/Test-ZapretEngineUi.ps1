@@ -123,6 +123,10 @@ try {
             -not $controls.AutotuneButton.IsEnabled -or $controls.AutotuneButton.Visibility -ne 'Visible') { throw "Wrong installed controls for $engine." }
         if ($classic) { Test-ClickRoute Zapret2 } else { Test-ClickRoute Zapret1 }
     }
+    $fixture | Add-Member NoteProperty LegacyZapret2Selected $true
+    Update-ManagerStatus
+    if (-not $controls.SelectZapret2Button.IsEnabled) { throw 'Cannot migrate an active legacy Zapret 2 folder.' }
+    $fixture.LegacyZapret2Selected = $false
     $fixture.Profiles = @()
     Update-ManagerStatus
     if (-not $controls.AutotuneButton.IsEnabled -or $controls.TestsActions.Visibility -ne 'Visible' -or $controls.TestAllButton.IsEnabled) {

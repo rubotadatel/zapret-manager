@@ -1,3 +1,4 @@
+param([string]$LegacyArchive)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $project = Split-Path $PSScriptRoot -Parent
@@ -28,8 +29,11 @@ try {
         [IO.File]::WriteAllText((Join-Path $path 'second.bat'), $v2)
         [IO.File]::WriteAllText((Join-Path $path 'mixed.bat'), ($v1, $v2 -join [Environment]::NewLine))
     }
+    $manifest = [IO.File]::ReadAllText((Join-Path $project 'FlowsealZapret2.json')) | ConvertFrom-Json
+    $expected = @($manifest.CommandHashes.PSObject.Properties.Name) + 'second.bat'
+    $detected = @(Get-ZapretProfileFiles $second | ForEach-Object Name)
     if (@(Get-ZapretProfileFiles $first | ForEach-Object Name) -join ',' -ne 'first.bat' -or
-        @(Get-ZapretProfileFiles $second | ForEach-Object Name | Sort-Object) -join ',' -ne 'general.bat,second.bat') { throw 'Discovery did not isolate the engines.' }
+        (Compare-Object $expected $detected)) { throw 'Discovery did not isolate the engines.' }
     Assert-Rejected { ConvertTo-ZapretImportedProfile $first 'wrong.bat' $v2 } 'v2 on v1'
     Assert-Rejected { ConvertTo-ZapretImportedProfile $second 'wrong.bat' $v1 } 'v1 on v2'
     Assert-Rejected { Read-ZapretProfileArguments $second 'mixed.bat' } 'mixed engines'
@@ -67,6 +71,15 @@ try {
     }
     $extra = '--blob=tls1:0x0001 --lua-desync=fake:blob=tls1:repeats=2:tcp_md5'
     $null = ConvertTo-ZapretImportedProfile $second 'fake.bat' "$v2 $extra"
+    if ($LegacyArchive) {
+        $legacy = Join-Path $scratch 'legacy engine'
+        [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $LegacyArchive).Path, $legacy)
+        [IO.File]::WriteAllText((Join-Path $legacy 'second.bat'), $v2)
+        $old = Read-ZapretProfileArguments $legacy 'second.bat'
+        if ($old.Replace($legacy, $second) -cne $cmd) { throw 'Legacy and Flowseal generic profile expansion diverged.' }
+        Copy-Item -LiteralPath (Join-Path $second 'lua/zapret-lib.lua') -Destination (Join-Path $legacy 'lua/zapret-lib.lua') -Force
+        Assert-Rejected { Read-ZapretProfileArguments $legacy 'second.bat' } 'mixing legacy and Flowseal libraries'
+    }
     $outside = Join-Path $scratch 'outside.txt'
     [IO.File]::WriteAllText($outside, 'example.org')
     $null = New-Item -ItemType HardLink -Path (Join-Path $second 'inside.txt') -Value $outside -ErrorAction Stop

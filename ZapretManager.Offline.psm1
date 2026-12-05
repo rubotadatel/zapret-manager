@@ -28,7 +28,7 @@ function Get-ZapretBundledRelease {
     }
     $repositories = @{
         Zapret = 'Flowseal/zapret-discord-youtube'; TgWsProxy = 'Flowseal/tg-ws-proxy'
-        Zapret2 = 'bol-van/zapret2'
+        Zapret2 = 'Flowseal/zapret-discord-youtube'
         SingBox = 'SagerNet/sing-box'; Xray = 'XTLS/Xray-core'
     }
     $prefix = 'https://github.com/' + $repositories[$Product] + '/releases'
@@ -37,8 +37,8 @@ function Get-ZapretBundledRelease {
     if ($Product -eq 'Zapret2') {
         $upstreamName = $asset.UpstreamFileName
         $upstreamUrl = $asset.UpstreamAssetUrl
-        if ($asset.AssetUrl -or $asset.FileName -cne "zapret2-$($asset.Tag)-windows-x64.zip" -or
-            $upstreamName -cne "zapret2-$($asset.Tag).zip" -or $asset.UpstreamSha256 -cnotmatch '^[0-9a-f]{64}$') {
+        if ($asset.AssetUrl -or $asset.FileName -cne "flowseal-zapret2-$($asset.Tag)-windows-x64.zip" -or
+            $asset.Tag -cne $asset.Version -or $upstreamName -cne "zapret-discord-youtube-$($asset.Tag).zip" -or $asset.UpstreamSha256 -cnotmatch '^[0-9a-f]{64}$') {
             throw 'Некорректные сведения о происхождении Windows-пакета Zapret 2.'
         }
     }

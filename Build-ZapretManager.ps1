@@ -44,6 +44,7 @@ $sources = @(
     'YamlDotNet.dll'
     'ZapretManager.Offline.psm1'
     'ZapretManager.Zapret2.psm1'
+    'FlowsealZapret2.json'
 )
 
 $offlineDirectory = Join-Path $PSScriptRoot 'offline-assets'

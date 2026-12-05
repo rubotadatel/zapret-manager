@@ -1,6 +1,6 @@
 Zapret Manager — сторонние компоненты / Third-party software
 
-В сборку включены оригинальные неизменённые пакеты Windows x64. Компоненты запускаются как отдельные программы.
+В сборку включены программы и файлы данных для Windows x64. Компоненты запускаются как отдельные программы.
 Внизу приведены уведомления и тексты лицензий, ссылки ведут на выпуски и исходный код. 
 При передаче копий, включая некоммерческую, действуют условия лицензий компонентов.
 https://www.gnu.org/licenses/gpl-3.0.html#section6
@@ -17,14 +17,15 @@ https://github.com/basil00/WinDivert/archive/refs/tags/v2.2.2.zip
 https://cygwin.com/licensing.html
 https://cygwin.com/git.html
 
-bol-van zapret2 1.0.8 (MIT), Copyright (c) 2016-2026 bol-van
-Встроенный пакет Windows x64 включает winws2.exe, cygwin1.dll, WinDivert.dll,
-WinDivert64.sys, zapret-lib.lua, zapret-antidpi.lua и docs/LICENSE.txt.
-Сборщик сверяет SHA-256 каждого файла с официальным релизом автора.
-https://github.com/bol-van/zapret2/releases/tag/v1.0.8
-https://github.com/bol-van/zapret2/archive/refs/tags/v1.0.8.zip
-https://github.com/bol-van/zapret2/blob/v1.0.8/docs/LICENSE.txt
-https://github.com/bol-van/zapret2/blob/v1.0.8/docs/compile/build_howto_windows.txt
+Flowseal zapret-discord-youtube 2.0.0 (MIT)
+Copyright (c) 2016-2026 bol-van
+Copyright (c) 2024-2026 Flowseal
+В Windows-пакет включены стратегии Flowseal, их списки и данные, комплектные Lua-файлы,
+winws2.exe и библиотеки из выпуска Flowseal 2.0.0. Сборщик сверяет SHA-256 каждого файла.
+https://github.com/Flowseal/zapret-discord-youtube/releases/tag/2.0.0
+https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/2.0.0.zip
+https://github.com/Flowseal/zapret-discord-youtube/blob/2.0.0/LICENSE.txt
+https://github.com/bol-van/zapret2
 Исходный код LuaJIT, Cygwin и WinDivert
 https://github.com/openresty/luajit2
 https://github.com/openresty/luajit2/blob/v2.1-agentzh/COPYRIGHT

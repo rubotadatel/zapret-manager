@@ -7,7 +7,6 @@ param(
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $manifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'offline-assets\OfflineAssets.json')) | ConvertFrom-Json
 $asset = $manifest.Assets.Zapret2
@@ -26,21 +25,23 @@ try {
         $InstallPath = (Resolve-Path -LiteralPath $InstallPath).ProviderPath
     }
 
-    $hashes = Get-Zapret2WindowsFileHashes
+    $inventory = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FlowsealZapret2.json')) | ConvertFrom-Json
+    if ($inventory.Version -cne $asset.Version) { throw 'Flowseal file inventory version mismatch.' }
+    $hashes = $inventory.Files.PSObject.Properties
     $stream = [IO.File]::Open($temp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try {
         $zip = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
         try {
             # Keep the entry order, timestamp and compression level fixed for Windows PowerShell 5.1.
-            foreach ($relative in $hashes.Keys) {
-                $name = $relative.Replace('\', '/')
+            foreach ($descriptor in $hashes) {
+                $name = $descriptor.Name
                 if ($sourceZip) {
-                    $upstreamName = "zapret2-$($asset.Tag)/" + $name.Replace('bin/', 'binaries/windows-x86_64/')
+                    $upstreamName = "zapret-discord-youtube-$($asset.Tag)/$name"
                     $entry = $sourceZip.GetEntry($upstreamName)
                     if ($null -eq $entry -or $entry.Length -gt 16MB) { throw "Unexpected upstream entry: $upstreamName" }
                     $inputStream = $entry.Open()
                 } else {
-                    $file = Get-Item -LiteralPath (Join-Path $InstallPath $relative) -Force
+                    $file = Get-Item -LiteralPath (Join-Path $InstallPath $name) -Force
                     if ($file -isnot [IO.FileInfo] -or $file.Length -gt 16MB) { throw "Unexpected installed file: $name" }
                     $inputStream = $file.OpenRead()
                 }
@@ -50,7 +51,7 @@ try {
                         $inputStream.CopyTo($bytes)
                         $bytes.Position = 0
                         $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
-                        if ($digest -ine $hashes[$relative]) { throw "Invalid upstream SHA-256 for $name." }
+                        if ($digest -ine $descriptor.Value) { throw "Invalid upstream SHA-256 for $name." }
                         $entry = $zip.CreateEntry($name, [IO.Compression.CompressionLevel]::NoCompression)
                         $entry.LastWriteTime = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
                         $target = $entry.Open()
@@ -63,7 +64,7 @@ try {
 
     $generated = (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash
     if ($generated -ine $asset.Sha256 -or [IO.FileInfo]::new($temp).Length -ne [long]$asset.Size) {
-        throw 'Generated Windows package does not match the pinned payload digest and size.'
+        throw "Generated Windows package differs from the manifest (actual size $([IO.FileInfo]::new($temp).Length), SHA-256 $generated)."
     }
     if ([IO.File]::Exists($output)) {
         if ((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash -ine $generated) { throw "Another file already exists at $output." }

@@ -9,7 +9,7 @@ $service = Get-Module ZapretManager.Service
 $fixture = @{
     Engine = 'Zapret1'; Command = 'Zapret1/second.bat'; Label = 'second.bat'
     Running = $true; Registered = $true; FailStart = $false; Installs = 0; Standalone = $false
-    Registry = @{}; Events = [Collections.Generic.List[string]]::new()
+    Registry = @{}; Events = [Collections.Generic.List[string]]::new(); StatusOverride = ''; FailurePoint = ''
 }
 & $service {
     param($fixture)
@@ -17,22 +17,27 @@ $fixture = @{
     function script:Get-ZapretState {
         $f = $script:fixture
         [pscustomobject]@{
-            Engine=$f.Engine; ActiveProfile=$f.Label; ServiceCommand=$f.Command; InstallPath=$f.Engine
+            Engine=$f.Engine; ActiveProfile=$f.Label; ServiceCommand=$f.Command; InstallPath=if ($f.Command -like 'LegacyV2/*') { 'LegacyV2' } else { $f.Engine }
             Running=$f.Running; Zapret1Path='Zapret1'; Profiles=@('general.bat','second.bat')
-            ServiceStatus=if (-not $f.Registered) { 'Missing' } elseif ($f.Running) { 'Running' } else { 'Stopped' }
+            ServiceStatus=if ($f.StatusOverride) { $f.StatusOverride } elseif (-not $f.Registered) { 'Missing' } elseif ($f.Running) { 'Running' } else { 'Stopped' }
         }
     }
+    function script:Get-Zapret2LegacyPath { 'LegacyV2' }
     function script:Install-Zapret2Package { $script:fixture.Installs++; 'Zapret2' }
     function script:Get-ZapretProfileFiles {
         param($root)
         foreach ($name in 'general.bat','second.bat') { [pscustomobject]@{ Name=$name } }
     }
     function script:Get-ZapretServiceCommandLine { param($root,$profile) "$root/$profile" }
-    function script:Assert-ZapretTrustedServiceCommand { param($command) }
+    function script:Assert-ZapretTrustedServiceCommand { param($command) if ($command -eq 'LegacyV2/changed') { throw 'legacy files have changed' } }
     function script:Assert-ZapretNoOtherEngine { param([switch]$AllowManaged) if ($script:fixture.Standalone) { throw 'fixture foreign process' } }
     function script:Get-ZapretServiceValue { param($Name) $script:fixture.Registry[$Name] }
     function script:Set-ItemProperty { param($LiteralPath,$Name,$Value,$ErrorAction) $script:fixture.Registry[$Name]=$Value }
-    function script:Set-ZapretProfileLabel { param($profile) $script:fixture.Label=$profile }
+    function script:Set-ZapretProfileLabel {
+        param($profile)
+        if ($script:fixture.FailurePoint -eq 'label') { $script:fixture.FailurePoint=''; throw 'fixture label failure' }
+        $script:fixture.Label=$profile
+    }
     function script:Set-ZapretServiceRunning {
         param($running)
         $f=$script:fixture
@@ -43,7 +48,12 @@ $fixture = @{
     function script:Set-ZapretServiceCommand {
         param($command)
         $f=$script:fixture
+        Assert-ZapretTrustedServiceCommand $command
         if ($f.Running) { throw 'service reconfigured while running' }
+        if ($f.FailurePoint -eq 'beforeWrite') { $f.FailurePoint=''; throw 'fixture SCM denied' }
+        if ($f.FailurePoint -eq 'external') {
+            $f.FailurePoint=''; $f.Command='Other/user.bat'; $f.Running=$true; throw 'fixture concurrent SCM change'
+        }
         $f.Events.Add($command)
         $f.Command=$command
         $f.Engine=$command.Split('/')[0]
@@ -84,6 +94,42 @@ Assert (-not $fixture.Running -and $fixture.Command -eq 'Zapret2/second.bat') 'R
 $fixture.Command=$null; $fixture.Label=$null; $fixture.Registered=$false; $fixture.Engine='Zapret1'
 Select-ZapretEngine Zapret2
 Assert ($fixture.Registered -and -not $fixture.Running -and $fixture.Engine -eq 'Zapret2') 'First use with missing service failed'
+
+$fixture.Engine='Zapret2'; $fixture.Command='LegacyV2/changed'; $fixture.Label='second.bat'; $fixture.Running=$true
+$fixture.Events.Clear()
+$rejected=$false
+try { Select-ZapretEngine Zapret2 } catch { $rejected=$true }
+Assert ($rejected -and $fixture.Events.Count -eq 0 -and $fixture.Running) 'A mixed running legacy package was interrupted'
+$fixture.Running=$false
+Select-ZapretEngine Zapret2
+Assert ($fixture.Command -eq 'Zapret2/second.bat' -and -not $fixture.Running) 'Stopped legacy package did not migrate to the matching Flowseal profile'
+$fixture.Command='LegacyV2/second.bat'; $fixture.Running=$true
+Select-ZapretEngine Zapret2
+Assert ($fixture.Command -eq 'Zapret2/second.bat' -and $fixture.Running) 'Trusted running legacy service did not migrate'
+
+$fixture.Command='LegacyV2/changed'; $fixture.Label='old.bat'; $fixture.Running=$false
+$installs=$fixture.Installs; $fixture.Events.Clear()
+foreach ($status in 'StartPending','Paused','Unknown') {
+    $fixture.StatusOverride=$status
+    try { Select-ZapretEngine Zapret2; throw 'Expected unstable service rejection' }
+    catch { if ($_.Exception.Message -notlike "*$status*") { throw } }
+}
+$fixture.StatusOverride=''
+Assert ($fixture.Installs -eq $installs -and $fixture.Events.Count -eq 0) 'Unstable service state allowed an installation or service change'
+
+$fixture.FailurePoint='beforeWrite'
+try { Select-ZapretEngine Zapret2; throw 'Expected SCM failure' }
+catch { if ($_.Exception.Message -cne 'fixture SCM denied') { throw } }
+Assert ($fixture.Command -eq 'LegacyV2/changed' -and -not $fixture.Running -and $fixture.Label -eq 'old.bat') 'Failed SCM write changed the previous configuration'
+$fixture.FailurePoint='label'
+try { Select-ZapretEngine Zapret2; throw 'Expected metadata failure' }
+catch { if ($_.Exception.Message -notlike '*fixture label failure*Служба остановлена*legacy files have changed*') { throw } }
+Assert ($fixture.Command -eq "Zapret2/$($fixture.Label)" -and -not $fixture.Running) 'Failed migration restored an untrusted command or lost the target label'
+
+$fixture.Command='LegacyV2/changed'; $fixture.Label='old.bat'; $fixture.FailurePoint='external'
+try { Select-ZapretEngine Zapret2; throw 'Expected concurrent SCM change' }
+catch { if ($_.Exception.Message -notlike '*fixture concurrent SCM change*другой процесс*') { throw } }
+Assert ($fixture.Running -and $fixture.Command -eq 'Other/user.bat' -and $fixture.Label -eq 'old.bat') 'Recovery touched an independently reconfigured running service'
 
 $scratch = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('zapret-engine-results-' + [guid]::NewGuid().ToString('N'))))
 try {

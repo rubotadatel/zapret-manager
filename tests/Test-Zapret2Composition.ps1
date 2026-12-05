@@ -48,11 +48,13 @@ try {
     $mixedArgs = Assert-Generated $mixed
     $expected = ($firstArgs -split ' --new ')[0] + ' --new ' + ($secondArgs -split ' --new ')[1]
     if ($mixedArgs -cne $expected) { throw 'Composition modified video filters or reordered the voice block.' }
-    $grown = New-ZapretComposedProfile $pack 'general.bat' $seeds[1].ProfileName
+    Save-Profile 'tcp-only.bat' '@exit /b
+winws2.exe --wf-tcp-out=443 --filter-tcp=443 --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld'
+    $grown = New-ZapretComposedProfile $pack 'tcp-only.bat' $seeds[1].ProfileName
     $grownArgs = Assert-Generated $grown
     if ($grownArgs -notmatch '--wf-udp-out=19294-19344,50000-50100' -or
         $grownArgs -notmatch '--lua-desync=multisplit:pos=1,midsld' -or
-        ($grownArgs -split ' --new ')[1] -cne ($secondArgs -split ' --new ')[1]) { throw 'Failed to compose with stock TCP-only profile.' }
+        ($grownArgs -split ' --new ')[1] -cne ($secondArgs -split ' --new ')[1]) { throw 'Failed to compose with a TCP-only profile.' }
     $donor = $seeds[1].Text
     $cases = @{
         'shadows.bat' = $donor.Replace('--filter-tcp=443','--filter-udp=50000')

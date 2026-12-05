@@ -1,4 +1,4 @@
-Set-StrictMode -Version 2.0
+﻿Set-StrictMode -Version 2.0
 
 # Only packet and filter options are accepted from third-party scripts. Config
 # indirection, logging and file-writing options never reach elevated winws.
@@ -43,6 +43,11 @@ $script:profileOptions2 = @{
 $script:zapret2LibraryHashes = [ordered]@{
     'zapret-lib.lua' = '79046853613128d8fcba19921a90ec91187f877ead6b893b155c1d7f7804e74e'
     'zapret-antidpi.lua' = 'ff6165a12d37915a98caef6462fe5bdd0138e567e447d1f65e33b5bb4e398424'
+}
+$script:flowsealManifest = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FlowsealZapret2.json')) | ConvertFrom-Json
+$script:flowsealCommands = @{}
+foreach ($property in $script:flowsealManifest.CommandHashes.PSObject.Properties) {
+    $script:flowsealCommands[$property.Value] = $property.Name
 }
 foreach ($name in @('wf-tcp-in', 'wf-tcp-out', 'wf-udp-in', 'wf-udp-out', 'wf-iface', 'wf-l3',
     'wf-filter-lan', 'wf-filter-loopback', 'filter-l3', 'filter-tcp', 'filter-udp', 'filter-l7',
@@ -95,6 +100,8 @@ function Get-ProfileInvocation {
     $command = $line.Substring($tool.Index + $tool.Length).Trim()
     $last = $LineIndex
     while ($command.EndsWith('^') -and ++$last -lt $Lines.Count) {
+        # Official Flowseal launchers leave empty lines between continued rules.
+        if ([string]::IsNullOrWhiteSpace($Lines[$last])) { continue }
         $command = $command.Substring(0, $command.Length - 1).TrimEnd() + ' ' + $Lines[$last].Trim()
     }
     if ($command) {
@@ -149,12 +156,15 @@ function Get-ZapretGameFilter {
     param([string]$InstallPath)
 
     $scriptFile = Join-Path $InstallPath 'service.bat'
-    $modern = -not [IO.File]::Exists($scriptFile) -or
+    $zapret2 = [IO.File]::Exists((Join-Path $InstallPath 'bin\winws2.exe'))
+    $modern = $zapret2 -or -not [IO.File]::Exists($scriptFile) -or
         [bool](Select-String -LiteralPath $scriptFile -Pattern '^:save_game_filter_settings\s*$' -Quiet)
     $settings = [pscustomobject]@{ GameMode = 'disabled'; TcpPorts = '1024-65535'; UdpPorts = '1024-65535'; SupportsPortRanges = $modern }
     $file = Join-Path $InstallPath 'utils\game_filter.enabled'
     if ([IO.File]::Exists($file)) {
-        $lines = [IO.File]::ReadAllLines($file)
+        $safe = if ($zapret2) { Resolve-ProfileInputFile (Get-ZapretProfileRoot $InstallPath) $file 'ListFile' } else { $file }
+        if ($zapret2 -and [IO.FileInfo]::new($safe).Length -gt 64KB) { throw 'Слишком большой файл настроек игрового фильтра Zapret 2.' }
+        $lines = [IO.File]::ReadAllLines($safe)
         if ($modern) {
             foreach ($line in $lines) {
                 if ($line -match '^(?:mode=)?(disabled|all|tcp|udp)$') { $settings.GameMode = $Matches[1].ToLowerInvariant() }
@@ -260,16 +270,26 @@ function Get-SingleProfileCommand {
     $commands[0].Command
 }
 
+function Get-ProfileFileSHA256 {
+    param([string]$Path)
+
+    $stream = [IO.File]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
+
 function Get-Zapret2LibraryArguments {
     param([string]$Root)
 
+    $generation = $null
     foreach ($name in $script:zapret2LibraryHashes.Keys) {
         $path = Resolve-ProfileInputFile $Root (Join-Path $Root "lua\$name") 'LuaLibrary'
-        $stream = [IO.File]::OpenRead($path)
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-        finally { $sha.Dispose(); $stream.Dispose() }
-        if ($hash -ine $script:zapret2LibraryHashes[$name]) { throw "The bundled zapret2 library '$name' failed verification. Reinstall zapret2." }
+        $hash = Get-ProfileFileSHA256 $path
+        $family = if ($hash -ieq $script:zapret2LibraryHashes[$name]) { 'upstream' }
+            elseif ($hash -ieq $script:flowsealManifest.Files."lua/$name") { 'Flowseal' }
+        if (-not $family -or ($generation -and $generation -ne $family)) { throw "The bundled zapret2 library '$name' failed verification. Reinstall zapret2." }
+        $generation = $family
         if ($path -match '\s') { $path = '"' + $path + '"' }
         "--lua-init=@$path"
     }
@@ -343,9 +363,100 @@ function Assert-Zapret2LuaFunction {
     if ($functionName -ceq 'fake' -and -not $seen.ContainsKey('blob')) { throw 'The zapret2 fake function requires a blob.' }
 }
 
+function Get-FlowsealVerifiedFile {
+    param([string]$Root, [string]$Relative)
+
+    $item = $script:flowsealManifest.Files.PSObject.Properties[$Relative]
+    if (-not $item) { throw "Неизвестный файл пакета Flowseal: $Relative." }
+    $path = Resolve-ProfileInputFile $Root (Join-Path $Root $Relative) 'Payload'
+    if ((Get-ProfileFileSHA256 $path) -ine $item.Value) {
+        throw "Файл $Relative отличается от пакета Flowseal $($script:flowsealManifest.Version). Проверьте установку Zapret 2."
+    }
+    $path
+}
+
+function Get-FlowsealBlobArguments {
+    param([string]$Root, [string]$Library)
+
+    # blobs.lua registers data globals and searches the current directory first.
+    # Register exactly the same bytes with native --blob, independent of the
+    # working directory of the SCM, test worker or interactive desktop process.
+    $source = [IO.File]::ReadAllText($Library)
+    foreach ($match in [regex]::Matches($source, '(?m)^\s*(\w+)\s*=\s*"([a-zA-Z0-9_]+\.bin)"\s*,\s*$')) {
+        $relative = 'bin/' + $match.Groups[2].Value
+        $path = Get-FlowsealVerifiedFile $Root $relative
+        '--blob=' + $match.Groups[1].Value + ':@"' + $path + '"'
+    }
+}
+
+function Get-FlowsealYoutubeWs {
+    param([string]$Root)
+
+    $file = Join-Path $Root 'utils\youtube_ws.enabled'
+    $mode = 'ws-disorder'
+    if ([IO.File]::Exists($file)) {
+        $mode = 'disabled'
+        $safe = Resolve-ProfileInputFile $Root $file 'ListFile'
+        if ([IO.FileInfo]::new($safe).Length -gt 64KB) { throw 'Слишком большой файл настроек YouTube WS.' }
+        foreach ($line in [IO.File]::ReadAllLines($safe)) {
+            if ($line -match '^mode=([a-z][a-z0-9-]*)$') { $mode = $Matches[1] }
+        }
+    }
+    $rules = @{
+        'ws-fake' = '--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multidisorder:pos=1,midsld:ip_id=zero'
+        'ws-disorder' = '--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero'
+        'ws-disorder2' = '--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero'
+    }
+    $actions = $rules[$mode]
+    if (-not $actions) { return @{Options = ''; Profile = ''} }
+    $options = '--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@"%LUA%wssize-compensate.lua" --lua-init=@"%LUA%wssize-retry.lua"'
+    if ($mode -eq 'ws-fake') { $options += ' --blob=gz:0x00000000' }
+    @{
+        Options = $options
+        Profile = "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello $actions --new"
+    }
+}
+
+function Convert-FlowsealCommand {
+    param([string]$Root, [string]$Command, [switch]$ForProbe)
+
+    # Reached only for the exact command embedded in an authenticated Flowseal
+    # profile. Never evaluate an enclosing BAT or text from a settings file.
+    $null = Get-FlowsealVerifiedFile $Root 'bin/winws2.exe'
+    $ws = Get-FlowsealYoutubeWs $Root
+    $vars = Get-ProfileVariables $Root
+    $expanded = $Command.Replace('%YoutubeWSOptions%', $ws.Options).Replace('%YoutubeWSProfile%', $ws.Profile).
+        Replace('%GameFilterTCP%', $vars.gamefiltertcp).Replace('%GameFilterUDP%', $vars.gamefilterudp)
+    $arguments = foreach ($match in [regex]::Matches($expanded, $script:tokenPattern)) {
+        $arg = $match.Value
+        if ($ForProbe -and $arg.StartsWith('--wf-')) { continue }
+        if ($arg -cmatch '^--lua-init=@"%LUA%([a-z0-9-]+\.lua)"$') {
+            $name = $Matches[1]
+            $lua = Get-FlowsealVerifiedFile $Root "lua/$name"
+            if ($name -eq 'blobs.lua') { Get-FlowsealBlobArguments $Root $lua }
+            else { '--lua-init=@"' + $lua + '"' }
+        } elseif ($arg -cmatch '^(--(?:ipset|hostlist)(?:-exclude)?=)"%LISTS%([a-z0-9-]+\.txt)"$') {
+            $option = $Matches[1]
+            $path = Resolve-ProfileInputFile $Root (Join-Path $Root ('lists\' + $Matches[2])) 'ListFile'
+            $option + '"' + $path + '"'
+        } elseif ($arg.Contains('%')) {
+            throw 'В профиле Flowseal осталась неподдерживаемая переменная.'
+        } else { $arg }
+    }
+    $line = $arguments -join ' '
+    if ($line.Length -gt 24000) { throw 'Путь установки слишком длинный для командной строки службы.' }
+    $line
+}
+
 function Convert-ProfileCommand {
     param([string]$Root, [string]$Command, [string]$Engine = 'Zapret1', [switch]$ForProbe)
 
+    if ($Engine -eq 'Zapret2') {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Command))).Replace('-', '') }
+        finally { $sha.Dispose() }
+        if ($script:flowsealCommands.ContainsKey($key)) { return Convert-FlowsealCommand $Root $Command -ForProbe:$ForProbe }
+    }
     $raw = $Command.Replace('^!', '!')
     if ($raw -match '[\x00-\x08\x0a-\x1f]' -or
         ([regex]::Matches($raw, '"').Count % 2) -ne 0 -or

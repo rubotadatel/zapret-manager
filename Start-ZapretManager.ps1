@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '2.2.1',
+    [version]$AppVersion = '2.2.2',
     [object]$AdminSession,
     [object]$UpdateController,
     [switch]$SkipAutomaticManagerUpdate
@@ -621,9 +621,10 @@ function Set-DashboardButtons {
         [bool]$script:state.ActiveProfile
     $script:controls.TestAllButton.IsEnabled = $idle -and $hasProfiles
     $classic = (Get-PropertyValue $script:state 'Engine') -ne 'Zapret2'
+    $legacy = [bool](Get-PropertyValue $script:state 'LegacyZapret2Selected')
     $script:controls.SelectZapret1Button.IsEnabled = $idle -and $hasState -and (-not $classic -or -not $zapretFolder)
-    $script:controls.SelectZapret2Button.IsEnabled = $idle -and $hasState -and ($classic -or -not $zapretFolder)
-    $script:controls.EngineStatusText.Text = if (-not $zapretFolder) { 'Выберите движок для установки' } elseif ($classic) { 'Выбран Zapret' } else { 'Выбран Zapret 2' }
+    $script:controls.SelectZapret2Button.IsEnabled = $idle -and $hasState -and ($classic -or $legacy -or -not $zapretFolder)
+    $script:controls.EngineStatusText.Text = if ($legacy) { 'Выбран прежний пакет. Нажмите «Zapret 2», чтобы перейти на Flowseal.' } elseif (-not $zapretFolder) { 'Выберите движок для установки' } elseif ($classic) { 'Выбран Zapret' } else { 'Выбран Zapret 2' }
     $canAutotune = $hasProfiles -or (-not $classic -and [bool]$zapretFolder)
     $script:controls.AutotuneButton.IsEnabled = $idle -and $canAutotune
     $script:controls.AutotuneResultsButton.Visibility = if ($script:lastAutotune) { 'Visible' } else { 'Collapsed' }
@@ -671,7 +672,7 @@ function Set-DashboardButtons {
     $script:controls.InstallZapret2Button.IsEnabled = $operationsReady -and $hasState
     $script:controls.InstallZapret2Button.Content = if ($zapret2Installed) { 'Проверить установку' } else { 'Установить Zapret 2' }
     $script:controls.Zapret2InstalledText.Text = if (-not $hasState) { 'Состояние установки недоступно' }
-        elseif (-not $zapret2Installed) { 'Не установлен' } elseif ($classic) { 'Установлен. Выбрать движок можно во вкладке «Тесты».' }
+        elseif (-not $zapret2Installed) { 'Пакет Flowseal не установлен' } elseif ($classic -or $legacy) { 'Установлен. Выбрать движок можно во вкладке «Тесты».' }
         else { 'Установлен и выбран во вкладке «Тесты».' }
     $script:controls.InstallTgButton.IsEnabled = $operationsReady -and (Test-ReleaseAvailable 'TgWsProxy')
     $script:controls.RemoveZapretButton.IsEnabled = $operationsReady -and $classic -and $zapretInstalled
@@ -1835,7 +1836,7 @@ try {
     $script:modulesLoaded = $true
     $script:reportPath = Get-ZapretDataPath
     $bundledZapret2 = Get-ZapretBundledRelease -Product Zapret2
-    if ($bundledZapret2) { $script:controls.Zapret2PackageInfo.Text = "Встроенный пакет версии $($bundledZapret2.Version)." }
+    if ($bundledZapret2) { $script:controls.Zapret2PackageInfo.Text = "Flowseal $($bundledZapret2.Version) · комплект стратегий для winws2." }
     foreach ($release in Get-ZapretManagerReleaseOffers -BundledOnly) {
         $script:releases[$release.Product] = $release
     }
