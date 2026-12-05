@@ -57,7 +57,7 @@ $AdminSession | Add-Member ScriptMethod Begin {
 }
 
 if ($Executable) {
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Executable)))
+    $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Executable).ProviderPath)
 } else {
     $stub = @'
 internal static partial class Launcher {
