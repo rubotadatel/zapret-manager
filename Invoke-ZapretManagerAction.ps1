@@ -76,7 +76,7 @@ function Measure-ProfileSet {
         Targets = @($Plan.Targets | Where-Object Probe -eq 'Control')
         Unresolved = @($Plan.Unresolved | Where-Object Probe -eq 'Control')
     }
-    $binary = Join-Path $current.InstallPath 'bin\winws.exe'
+    $binary = Get-ZapretEngineBinaryPath $current.InstallPath
     Assert-ZapretTrustedWinws -Path $binary
     $addresses = @($Plan.Targets | ForEach-Object Address | Where-Object { $_ } | Sort-Object -Unique)
     if ($addresses.Count -eq 0) { throw 'No IPv4 addresses for the direct test.' }
@@ -84,12 +84,11 @@ function Measure-ProfileSet {
     $scope = "--wf-raw=""ip and tcp and !impostor and !loopback and ifIdx == $($Plan.InterfaceIndex) and remotePort == 443 and ($condition)"""
     $results = @{}
     $attempt = 0
+    Assert-ZapretNoOtherEngine -AllowManaged
     try {
         Set-ZapretServiceRunning $false
         Assert-TestNotCancelled
-        if (Get-Process -Name winws -ErrorAction SilentlyContinue) {
-            throw 'Close the standalone winws process before comparing strategies.'
-        }
+        Assert-ZapretNoOtherEngine
         if (-not ((& $probe -Plan $controlPlan -CancellationPath $cancelPath) | Where-Object Success)) {
             throw 'The direct HTTPS control failed before the comparison.'
         }
@@ -100,6 +99,7 @@ function Measure-ProfileSet {
             $process = $null
             try {
                 $arguments = Read-ZapretProfileArguments $current.InstallPath $name -ForProbe
+                Assert-ZapretNoOtherEngine
                 $process = Start-Process -FilePath $binary -ArgumentList "$scope $arguments" -PassThru -WindowStyle Hidden -WorkingDirectory (Split-Path -Parent $binary)
                 if ($process.WaitForExit(650)) { throw "winws exit code $($process.ExitCode)." }
                 $measurement = @(& $probe -Plan $Plan -CancellationPath $cancelPath)
@@ -235,6 +235,9 @@ try {
     $current = Get-ZapretState
     if (-not $current.InstallPath) {
         throw 'The zapret package was not found.'
+    }
+    if ($current.Engine -eq 'Zapret2' -and $Action -in 'Autotune', 'RepairMedia') {
+        throw 'Эта операция доступна только для классического zapret.'
     }
     if ($Action -ne 'TestActive' -and -not $isElevated) {
         throw 'Administrator rights are required for this action.'

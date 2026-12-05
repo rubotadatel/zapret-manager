@@ -1,5 +1,6 @@
-Set-StrictMode -Version 2.0
+﻿Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Profiles.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
 
 function Get-ZapretState {
     [CmdletBinding()]
@@ -9,16 +10,21 @@ function Get-ZapretState {
     $registry = Get-Item -LiteralPath $registryPath -ErrorAction SilentlyContinue
     $service = Get-Service -Name zapret -ErrorAction SilentlyContinue
     $status = if ($null -ne $service) { [string]$service.Status } elseif ($null -ne $registry) { 'Unknown' } else { 'Missing' }
+    if ($null -ne $service) { $service.Dispose() }
     $command = $null
     $installPath = $null
     $version = $null
     $activeProfile = $null
     $profiles = @()
+    $engine = 'Zapret1'
+    $classic = $null
+    $v2 = Get-Zapret2InstallPath
 
     if ($null -ne $registry) {
         try {
             $command = [string]$registry.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             $activeProfile = [string]$registry.GetValue('zapret-discord-youtube', '')
+            $classic = [string]$registry.GetValue('ZapretManager.Zapret1.Path', '')
         } finally {
             $registry.Dispose()
         }
@@ -27,16 +33,19 @@ function Get-ZapretState {
     if ($command -match '^\s*(?:"(?<exe>[^"]+)"|(?<exe>.+?\.exe)(?=\s|$))') {
         $executable = [Environment]::ExpandEnvironmentVariables($Matches['exe'])
         if ($executable.StartsWith('\??\')) { $executable = $executable.Substring(4) }
-        if ([IO.Path]::IsPathRooted($executable)) {
+        if ([IO.Path]::IsPathRooted($executable) -and [IO.Path]::GetFileName($executable) -in 'winws.exe', 'winws2.exe') {
+            if ([IO.Path]::GetFileName($executable) -ieq 'winws2.exe') { $engine = 'Zapret2' }
             $directory = [IO.Path]::GetDirectoryName($executable)
             $candidate = if ([IO.Path]::GetFileName($directory) -ieq 'bin') { [IO.Path]::GetDirectoryName($directory) } else { $directory }
-            if (Test-Path -LiteralPath $candidate -PathType Container) {
+            if (($engine -eq 'Zapret1' -or $candidate -ieq $v2) -and (Test-Path -LiteralPath $candidate -PathType Container)) {
                 $installPath = $candidate
             }
         }
     }
 
-    if (-not $installPath -and $status -eq 'Missing') {
+    if ($engine -eq 'Zapret1' -and $installPath) { $classic = $installPath }
+    if ($classic -and -not [IO.File]::Exists((Join-Path $classic 'bin\winws.exe'))) { $classic = $null }
+    if (-not $classic) {
         $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
         if ($programFiles) {
             $packages = @(Get-ChildItem -LiteralPath $programFiles -Directory -Filter 'zapret-discord-youtube-*' -ErrorAction SilentlyContinue |
@@ -46,16 +55,21 @@ function Get-ZapretState {
                     (Test-Path -LiteralPath (Join-Path $_.FullName 'service.bat') -PathType Leaf) -and
                     (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\winws.exe') -PathType Leaf)
                 } | Sort-Object { [version]($_.Name -replace '^zapret-discord-youtube-', '') } -Descending)
-            if ($packages.Count -gt 0) { $installPath = $packages[0].FullName }
+            if ($packages.Count -gt 0) { $classic = $packages[0].FullName }
         }
     }
 
-    if ($installPath) {
+    if (-not $installPath -and $status -eq 'Missing') { $installPath = $classic }
+    if ($installPath -and $engine -eq 'Zapret2') {
+        if ($installPath -ieq $v2) { $version = ([IO.Path]::GetFileName($v2) -replace '^zapret2-', '') }
+    } elseif ($installPath) {
         $manager = Join-Path $installPath 'service.bat'
         $versionLine = Get-Content -LiteralPath $manager -TotalCount 40 -ErrorAction SilentlyContinue |
             Where-Object { $_ -match '(?i)^\s*@?set\s+"?LOCAL_VERSION\s*=' } |
             Select-Object -First 1
         if ($versionLine -match '(?i)LOCAL_VERSION\s*=\s*([^"\s]+)') { $version = $Matches[1] }
+    }
+    if ($installPath) {
         $profiles = @(Get-ZapretProfileFiles $installPath |
             Sort-Object { [regex]::Replace($_.Name, '\d+', { $args[0].Value.PadLeft(8, '0') }) } |
             Select-Object -ExpandProperty Name)
@@ -68,6 +82,9 @@ function Get-ZapretState {
     }
 
     [pscustomobject]@{
+        Engine = $engine
+        Zapret1Path = $classic
+        Zapret2Path = $(if ([IO.File]::Exists((Join-Path $v2 'bin\winws2.exe'))) { $v2 })
         InstallPath = $installPath
         Running = $status -eq 'Running'
         ActiveProfile = $activeProfile
@@ -105,6 +122,15 @@ function Get-FileStamp {
     if ($null -ne $item -and -not $item.PSIsContainer) {
         '{0}|{1}|{2}' -f $item.Name, $item.Length, $item.LastWriteTimeUtc.Ticks
     }
+}
+
+function Get-ZapretReportEngine {
+    param($Entry)
+
+    $engine = Get-Field $Entry 'Engine'
+    if (-not $engine) { return 'Zapret1' }
+    if ($engine -notin 'Zapret1', 'Zapret2') { throw 'Некорректная версия движка в результатах.' }
+    $engine
 }
 
 function Get-TestContext {
@@ -219,6 +245,7 @@ function Get-ZapretReport {
     if (-not $state.InstallPath) { return }
     $context = Get-TestContext $state
     foreach ($entry in $entries) {
+        if ((Get-ZapretReportEngine $entry) -ne $state.Engine) { continue }
         $profile = [string](Get-Field $entry 'Name')
         $identity = Get-ProfileIdentity $state $profile $context
         if ($identity -and $identity -ceq (Get-Field $entry 'Identity')) {
@@ -243,7 +270,7 @@ function New-ZapretReportEntry {
     $normalized = @(foreach ($row in $Rows) { Convert-ProbeRow $row $Profile $checkedAt })
     if ($normalized.Count -ne $Rows.Count -or $normalized.Count -eq 0) { throw 'The Zapret report includes missing or invalid probe results.' }
 
-    [pscustomobject]@{ Name = $Profile; Identity = $identity; Rows = $normalized }
+    [pscustomobject]@{ Engine = $state.Engine; Name = $Profile; Identity = $identity; Rows = $normalized }
 }
 
 function Save-ZapretReportEntries {
@@ -263,7 +290,8 @@ function Save-ZapretReportEntries {
         if ($normalized.Count -ne $rows.Count -or $normalized.Count -eq 0) {
             throw 'The Zapret report includes missing or invalid probe results.'
         }
-        $updates[$name] = [pscustomobject]@{ Name = $name; Identity = $identity; Rows = $normalized }
+        $engine = Get-ZapretReportEngine $entry
+        $updates["$engine/$name"] = [pscustomobject]@{ Engine = $engine; Name = $name; Identity = $identity; Rows = $normalized }
     }
 
     $path = Get-ZapretDataPath
@@ -280,7 +308,9 @@ function Save-ZapretReportEntries {
         }
         if (-not $locked) { throw 'Another Zapret test is saving results. Try again shortly.' }
 
-        $saved = @(Read-ReportEntries $path | Where-Object { -not $updates.ContainsKey([string](Get-Field $_ 'Name')) })
+        $saved = @(Read-ReportEntries $path | Where-Object {
+            -not $updates.ContainsKey(('{0}/{1}' -f (Get-ZapretReportEngine $_), (Get-Field $_ 'Name')))
+        })
         $saved += @($updates.Values)
         $json = ConvertTo-Json -InputObject @{ SchemaVersion = 1; Profiles = $saved } -Depth 6
         [IO.File]::WriteAllText($temp, $json, [Text.UTF8Encoding]::new($false))

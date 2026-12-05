@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '2.1.2',
+    [version]$AppVersion = '2.2.0',
     [object]$AdminSession,
     [object]$UpdateController,
     [switch]$SkipAutomaticManagerUpdate
@@ -42,7 +42,7 @@ foreach ($name in @(
     'VpnCopyButton', 'VpnRemoveButton', 'VpnServerPicker', 'VpnServerHint', 'VpnRefreshButton', 'VpnPingButton', 'VpnLatencyText',
     'VpnConnectButton', 'VpnConnectFastestButton', 'VpnDisconnectButton',
     'TestActiveButton', 'TestAllButton', 'AutotuneButton', 'AutotuneResultsButton', 'StopStrategyTestButton', 'TestsConnectionHint', 'ProfilesGrid', 'SelectedTitle', 'SelectedDetails', 'SwitchButton',
-    'TestsActions', 'StrategyFolderPanel', 'TestsOpenFolderButton', 'TestsImportStrategyButton', 'TestsEditListsButton', 'TestsResultsPanel',
+    'SelectZapret1Button', 'SelectZapret2Button', 'EngineStatusText', 'HomeEngineTitle', 'TestsActions', 'StrategyFolderPanel', 'TestsOpenFolderButton', 'TestsImportStrategyButton', 'TestsEditListsButton', 'TestsResultsPanel',
     'TestsEmptyPanel', 'TestsEmptyTitle', 'TestsEmptyDetails', 'TestsInstallButton',
     'CheckUpdatesButton', 'ThirdPartyNoticesButton', 'UpdatesSummary', 'ZapretInstalledText', 'ZapretLatestText', 'TgInstalledText', 'TgLatestText',
     'CheckAppUpdateButton', 'InstallAppUpdateButton', 'AutoInstallAppUpdate', 'AppReleaseButton',
@@ -134,8 +134,9 @@ $script:pageTitles = @{ Home = 'Главная'; Vpn = 'VPN'; Tests = 'Тест�
 $script:lastAutotune = $null
 $script:testActions = @('Switch', 'TestActive', 'TestAll', 'Autotune')
 $script:adminActions = @('Switch', 'TestAll', 'Autotune', 'StartZapret', 'StopZapret', 'StopBoth',
-    'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings')
+    'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine')
 $script:operationMessages = @{
+    SelectZapretEngine = 'Подготавливаю выбранный движок…'
     TestActive = 'Проверяю активный профиль через физический адаптер…'
     TestAll = 'Проверяю профили по очереди. После теста вернётся активный профиль…'
     Autotune = 'Начинаю подбор для видео YouTube и голоса Discord…'
@@ -618,8 +619,13 @@ function Set-DashboardButtons {
     $script:controls.TestActiveButton.IsEnabled = $idle -and $hasState -and $script:state.Running -and
         [bool]$script:state.ActiveProfile
     $script:controls.TestAllButton.IsEnabled = $idle -and $hasProfiles
-    $script:controls.AutotuneButton.IsEnabled = $idle -and $hasProfiles
-    $script:controls.AutotuneResultsButton.Visibility = if ($script:lastAutotune) { 'Visible' } else { 'Collapsed' }
+    $classic = (Get-PropertyValue $script:state 'Engine') -ne 'Zapret2'
+    $script:controls.SelectZapret1Button.IsEnabled = $idle -and $hasState -and (-not $classic -or -not $zapretFolder)
+    $script:controls.SelectZapret2Button.IsEnabled = $idle -and $hasState -and ($classic -or -not $zapretFolder)
+    $script:controls.EngineStatusText.Text = if (-not $zapretFolder) { 'Выберите движок для установки' } elseif ($classic) { 'Выбран Zapret' } else { 'Выбран Zapret 2' }
+    $script:controls.AutotuneButton.Visibility = if ($classic) { 'Visible' } else { 'Collapsed' }
+    $script:controls.AutotuneButton.IsEnabled = $idle -and $hasProfiles -and $classic
+    $script:controls.AutotuneResultsButton.Visibility = if ($classic -and $script:lastAutotune) { 'Visible' } else { 'Collapsed' }
     $script:controls.AutotuneResultsButton.IsEnabled = $idle
     $testing = Test-StrategyTestOperation $script:run
     $cancelPending = $testing -and [IO.File]::Exists([string](Get-PropertyValue $script:run 'CancelPath'))
@@ -648,7 +654,7 @@ function Set-DashboardButtons {
     $script:controls.TestsEmptyPanel.Visibility = if ($hasProfiles) { 'Collapsed' } else { 'Visible' }
     $script:controls.TestsEmptyTitle.Text = if ($zapretFolder) { 'Нет профилей для проверки' } else { 'Zapret ещё не установлен' }
     $script:controls.TestsEmptyDetails.Text = if ($zapretFolder) { 'Откройте папку zapret и добавьте совместимый профиль .bat.' }
-        else { 'Установите официальный релиз Flowseal. Здесь появятся профили и их результаты.' }
+        else { 'Выберите движок вверху, чтобы установить его и открыть список стратегий.' }
     $script:controls.TestsInstallButton.Visibility = if ($zapretFolder) { 'Collapsed' } else { 'Visible' }
     $script:controls.TestsInstallButton.IsEnabled = $operationsReady -and -not $zapretFolder
     $script:controls.TgToggleButton.IsEnabled = $operationsReady
@@ -660,7 +666,7 @@ function Set-DashboardButtons {
     $script:controls.CheckUpdatesButton.IsEnabled = $operationsReady
     $script:controls.InstallZapretButton.IsEnabled = $operationsReady -and (Test-ReleaseAvailable 'Zapret')
     $script:controls.InstallTgButton.IsEnabled = $operationsReady -and (Test-ReleaseAvailable 'TgWsProxy')
-    $script:controls.RemoveZapretButton.IsEnabled = $operationsReady -and $zapretInstalled
+    $script:controls.RemoveZapretButton.IsEnabled = $operationsReady -and $classic -and $zapretInstalled
     $script:controls.RemoveTgButton.IsEnabled = $operationsReady -and $tgInstalled
     $script:controls.DnsAdapterPicker.IsEnabled = $idle
     $script:controls.RefreshDnsButton.IsEnabled = $idle
@@ -698,6 +704,7 @@ function Read-ServiceSettingsForm {
     $script:serviceSettingsDirty = $false
     $script:serviceSettings = $null
     try {
+        if ((Get-PropertyValue $script:state 'Engine') -eq 'Zapret2') { throw 'Эти настройки service.bat доступны для классического Zapret. Сменить движок можно во вкладке «Тесты».' }
         if (-not (Get-ZapretFolder)) { throw 'Сначала установите Zapret во вкладке «Обновления».' }
         $settings = Get-ZapretServiceSettings
         $script:controls.GameModePicker.SelectedValue = $settings.GameMode
@@ -953,11 +960,17 @@ function Test-ReleaseAvailable {
     param([string]$Product)
 
     $release = $script:releases[$Product]
+    if ($Product -eq 'Zapret' -and (Get-PropertyValue (Get-PropertyValue $script:components 'Zapret') 'Engine') -eq 'Zapret2') { return $false }
     if (-not (Get-PropertyValue $release 'InstallSupported')) { return $false }
     $component = Get-PropertyValue $script:components $Product
     if (-not (Get-PropertyValue $component 'Installed')) { return $true }
     $installed = ([string](Get-PropertyValue $component 'Version')).TrimStart([char[]]'vV')
     $available = ([string](Get-PropertyValue $release 'Version')).TrimStart([char[]]'vV')
+    $localVersion = $null
+    $remoteVersion = $null
+    if ([version]::TryParse($installed, [ref]$localVersion) -and [version]::TryParse($available, [ref]$remoteVersion)) {
+        return $remoteVersion -gt $localVersion
+    }
     $installed -ne $available -and (Get-PropertyValue $release 'UpdateAvailable') -eq $true
 }
 
@@ -985,6 +998,10 @@ function Update-ReleasesDisplay {
             elseif ($releaseVersion) { "На GitHub доступна версия $releaseVersion." }
             elseif ($releaseNote) { $releaseNote }
             else { 'Релизы ещё не проверялись.' }
+        if ($product -eq 'Zapret' -and (Get-PropertyValue $component 'Engine') -eq 'Zapret2') {
+            $script:controls.ZapretInstalledText.Text = 'Выбран Zapret 2'
+            $display = 'Чтобы управлять пакетом Flowseal, выберите классический Zapret во вкладке «Тесты».'
+        }
         $script:controls[($prefix + 'LatestText')].Text = $display
         $url = Get-OfficialReleaseLink $product
         $script:controls[($prefix + 'LatestText')].ToolTip = $url
@@ -1259,6 +1276,7 @@ function Update-ManagerStatus {
         else { 'Служба остановлена' }
     $script:controls.ServiceDot.Fill = if ($zapret.Running) { '#82F0C8' } else { '#BAC9DC' }
     Set-ZapretLockState $zapret.Running
+    $script:controls.HomeEngineTitle.Text = if ((Get-PropertyValue $script:state 'Engine') -eq 'Zapret2') { 'Zapret 2' } else { 'Zapret' }
     $currentProfile = [string]$script:state.ActiveProfile
     $script:controls.CurrentProfile.Text = if ($currentProfile) { "Профиль $(Get-ProfileDisplayName $currentProfile)" }
         elseif ($zapret.Installed) { 'Профиль не определён' }
@@ -1497,7 +1515,7 @@ function Start-ManagerAction {
         [ValidateSet('Switch', 'TestActive', 'TestAll', 'Autotune', 'RepairMedia', 'StartZapret', 'StopZapret',
             'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth', 'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallTgWsProxy',
             'AutoUpdateZapret', 'AutoUpdateTgWsProxy', 'RemoveZapret', 'RemoveTgWsProxy', 'SetDns',
-            'VpnRefresh', 'VpnPing', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings')]
+            'VpnRefresh', 'VpnPing', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine')]
         [string]$Action,
         [string]$Profile,
         [string]$Tag,
@@ -1531,6 +1549,7 @@ function Start-ManagerAction {
         }
         if ($Profile -and $Profile -match '["\r\n]') { throw 'Недопустимое имя профиля.' }
         if ($Tag -and $Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$') { throw 'Недопустимое имя релиза.' }
+        if ($Action -eq 'SelectZapretEngine' -and $Provider -cnotin 'Zapret1', 'Zapret2') { throw 'Выберите движок Zapret.' }
         if ($Action -eq 'SetDns') {
             if ($InterfaceIndex -le 0 -or $Provider -notin @('Google', 'Cloudflare', 'Yandex', 'Automatic')) {
                 throw 'Выберите сетевой адаптер и DNS.'
@@ -1586,6 +1605,7 @@ function Start-ManagerAction {
                 $arguments += " -CandidateList ""$CandidateList"""
             }
             if ($Tag) { $arguments += " -Tag ""$Tag""" }
+            if ($Action -eq 'SelectZapretEngine') { $arguments += " -Engine $Provider" }
             if ($isAppUpdate) { $arguments += " -AppVersion $script:currentAppVersion" }
             if ($Action -eq 'SetDns') { $arguments += " -InterfaceIndex $InterfaceIndex -Provider $Provider" }
             if ($Action -in @('VpnRefresh', 'VpnPing', 'VpnConnect')) {
@@ -1718,14 +1738,18 @@ function Receive-ManagerAction {
                 catch { $reportError = "Не удалось сохранить результаты. $($_.Exception.GetBaseException().Message)" }
             }
         }
+        if ($operation.Action -eq 'SelectZapretEngine' -and (Get-PropertyValue $summary 'Success')) {
+            $script:lastAutotune = $null
+            $script:controls.ProfilesGrid.SelectedItem = $null
+        }
         Update-ManagerStatus
         Update-VpnStatus
         if ($operation.Action -in $script:testActions -or $operation.Action -in @(
-            'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SaveZapretList', 'ImportZapretStrategy')) {
+            'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret', 'SaveZapretList', 'ImportZapretStrategy', 'SelectZapretEngine')) {
             Update-Dashboard
         }
         if ($operation.Action -eq 'SetDns') { Update-DnsPage }
-        if (($operation.Action -in 'SetZapretServiceSettings', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret' -or
+        if (($operation.Action -in 'SelectZapretEngine', 'SetZapretServiceSettings', 'InstallZapret', 'AutoUpdateZapret', 'RemoveZapret' -or
             ($operation.Action -eq 'SaveZapretList' -and -not $script:serviceSettingsDirty)) -and
             $exitCode -eq 0 -and (Get-PropertyValue $summary 'Success') -eq $true) {
             $script:serviceSettingsDirty = $false
@@ -1906,6 +1930,8 @@ $script:controls.AutoInstallTgUpdate.Add_Click({ Set-AutomaticUpdatePreference -
 $script:controls.AppUpdateNotice.Add_Click({ Show-Page Updates })
 $script:controls.RequestAdminAccessButton.Add_Click({ Request-AdminAccess })
 $script:controls.AppReleaseButton.Add_Click({ Open-AppRelease })
+$script:controls.SelectZapret1Button.Add_Click({ Start-ManagerAction -Action SelectZapretEngine -Provider Zapret1 })
+$script:controls.SelectZapret2Button.Add_Click({ Start-ManagerAction -Action SelectZapretEngine -Provider Zapret2 })
 $script:controls.TestsImportStrategyButton.Add_Click({
     try {
         $request = Get-ZapretStrategyImport -Owner $script:window
@@ -2067,10 +2093,10 @@ $timer.Add_Tick({
         try {
             if ($null -eq $script:run) {
                 $before = if ($null -ne $script:state) {
-                    (@($script:state.ActiveProfile, $script:state.Running) + @($script:state.Profiles)) -join '|'
+                    (@($script:state.Engine, $script:state.InstallPath, $script:state.ActiveProfile, $script:state.Running) + @($script:state.Profiles)) -join '|'
                 }
                 Update-ManagerStatus
-                $after = (@($script:state.ActiveProfile, $script:state.Running) + @($script:state.Profiles)) -join '|'
+                $after = (@($script:state.Engine, $script:state.InstallPath, $script:state.ActiveProfile, $script:state.Running) + @($script:state.Profiles)) -join '|'
                 if ($before -cne $after) { Update-Dashboard }
             }
             Update-VpnStatus

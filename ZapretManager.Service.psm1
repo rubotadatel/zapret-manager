@@ -1,5 +1,7 @@
 ﻿Set-StrictMode -Version 2.0
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Profiles.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Core.psm1') -ErrorAction Stop
 $script:serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\zapret'
 $script:profileValue = 'zapret-discord-youtube'
 
@@ -33,6 +35,33 @@ namespace ZapretManager {
             string binaryPath, string group, IntPtr tag, string dependencies, string user, string password, string displayName);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool DeleteService(IntPtr service);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool CloseServiceHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ServiceStatusProcess {
+            public uint Type, CurrentState, AcceptedControls, Win32Exit, ServiceExit, CheckPoint, WaitHint, ProcessId, Flags;
+        }
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool QueryServiceStatusEx(IntPtr service, int level, out ServiceStatusProcess status, int length, out int needed);
+
+        public static uint GetProcessId() {
+            IntPtr manager = OpenSCManager(null, null, Connect);
+            if (manager == IntPtr.Zero) throw new Win32Exception();
+            try {
+                IntPtr service = OpenService(manager, "zapret", 4 /* SERVICE_QUERY_STATUS */);
+                if (service == IntPtr.Zero) {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == 1060) return 0;
+                    throw new Win32Exception(error);
+                }
+                try {
+                    ServiceStatusProcess status;
+                    int needed;
+                    if (!QueryServiceStatusEx(service, 0, out status, Marshal.SizeOf(typeof(ServiceStatusProcess)), out needed))
+                        throw new Win32Exception();
+                    return status.ProcessId;
+                } finally { CloseServiceHandle(service); }
+            } finally { CloseServiceHandle(manager); }
+        }
 
         public static void SetCommand(string command) {
             IntPtr manager = OpenSCManager(null, null, Connect);
@@ -84,11 +113,16 @@ function Assert-ZapretTrustedWinws {
 
     if ($Path.StartsWith('\??\', [StringComparison]::Ordinal)) { $Path = $Path.Substring(4) }
     if ($Path -notmatch '\A[A-Za-z]:\\' -or $Path -match '[%\x00-\x1f]' -or
-        [IO.Path]::GetFileName($Path) -ine 'winws.exe') {
-        throw 'Укажите полный локальный путь к winws.exe.'
+        [IO.Path]::GetFileName($Path) -notin 'winws.exe', 'winws2.exe') {
+        throw 'Укажите полный локальный путь к исполняемому файлу zapret.'
     }
     $location = [IO.Path]::GetFullPath($Path)
-    if (-not [IO.File]::Exists($location)) { throw "Не найден файл winws.exe. $location" }
+    if (-not [IO.File]::Exists($location)) { throw "Не найден исполняемый файл zapret. $location" }
+    if ([IO.Path]::GetFileName($location) -ieq 'winws2.exe') {
+        $root = Get-Zapret2InstallPath
+        if ($location -ine (Join-Path $root 'bin\winws2.exe')) { throw 'Для zapret2 выберите пакет, установленный менеджером.' }
+        $null = Assert-Zapret2Package -InstallPath $root
+    }
 
     $trustedOwners = @(
         'S-1-5-18'
@@ -127,13 +161,29 @@ function Assert-ZapretTrustedServiceCommand {
     if ($Command -notmatch '\A\s*(?:"(?<file>[^"\r\n]+)"|(?<file>[^\s"]+))(?=\s|\z)') {
         throw 'Не удалось определить исполняемый файл службы zapret.'
     }
-    Assert-ZapretTrustedWinws -Path $Matches.file
+    $binary = $Matches.file
+    Assert-ZapretTrustedWinws -Path $binary
+    if ([IO.Path]::GetFileName($binary) -ieq 'winws2.exe') {
+        $root = Get-Zapret2InstallPath
+        foreach ($file in (Get-ZapretProfileFiles $root)) {
+            try { $arguments = Read-ZapretProfileArguments $root $file.Name } catch { continue }
+            if ($Command -ceq ('"' + (Join-Path $root 'bin\winws2.exe') + '" ' + $arguments)) { return }
+        }
+        throw 'Команда службы zapret2 не соответствует ни одной установленной стратегии. Выберите стратегию заново.'
+    }
+}
+
+function Get-ZapretEngineBinaryPath {
+    param([Parameter(Mandatory)][string]$InstallPath)
+
+    if ($InstallPath -ieq (Get-Zapret2InstallPath)) { return (Join-Path $InstallPath 'bin\winws2.exe') }
+    Join-Path $InstallPath 'bin\winws.exe'
 }
 
 function Get-ZapretServiceCommandLine {
     param([string]$InstallPath, [string]$Profile)
 
-    $binary = Join-Path $InstallPath 'bin\winws.exe'
+    $binary = Get-ZapretEngineBinaryPath $InstallPath
     Assert-ZapretTrustedWinws -Path $binary
     '"' + $binary + '" ' + (Read-ZapretProfileArguments $InstallPath $Profile)
 }
@@ -149,6 +199,25 @@ function Set-ZapretServiceCommand {
     }
 }
 
+function Assert-ZapretNoOtherEngine {
+    param([switch]$AllowManaged)
+
+    $processes = @(Get-Process -Name winws, winws2 -ErrorAction SilentlyContinue)
+    if (-not $processes.Count) { return }
+    try {
+        $managedId = 0
+        if ($AllowManaged) {
+            Initialize-ZapretServiceApi
+            $managedId = [ZapretManager.ServiceConfiguration]::GetProcessId()
+        }
+        foreach ($process in $processes) {
+            if ($process.Id -ne $managedId -and -not $process.HasExited) {
+                throw 'Остановите отдельно запущенный winws или winws2 и повторите действие.'
+            }
+        }
+    } finally { foreach ($process in $processes) { $process.Dispose() } }
+}
+
 function Set-ZapretServiceRunning {
     param([bool]$Running)
 
@@ -160,6 +229,7 @@ function Set-ZapretServiceRunning {
     try {
         if ($Running) {
             if ($service.Status -ne 'Running') {
+                Assert-ZapretNoOtherEngine
                 $key = Get-Item -LiteralPath $script:serviceKey -ErrorAction Stop
                 try { $command = [string]$key.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
                 finally { $key.Dispose() }
@@ -168,11 +238,30 @@ function Set-ZapretServiceRunning {
             }
             $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(12))
         } else {
-            if ($service.Status -ne 'Stopped') { Stop-Service -InputObject $service -ErrorAction Stop }
-            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(12))
+            $oldProcess = $null
+            if ($service.Status -ne 'Stopped') {
+                Initialize-ZapretServiceApi
+                $servicePid = [ZapretManager.ServiceConfiguration]::GetProcessId()
+                if ($servicePid) { $oldProcess = Get-Process -Id $servicePid -ErrorAction SilentlyContinue }
+            }
+            try {
+                if ($service.Status -ne 'Stopped') { Stop-Service -InputObject $service -ErrorAction Stop }
+                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(12))
+                if ($oldProcess -and -not $oldProcess.WaitForExit(12000)) { throw 'Процесс прежнего движка не завершился.' }
+            } finally { if ($oldProcess) { $oldProcess.Dispose() } }
         }
     } finally {
         $service.Dispose()
+    }
+}
+
+function Get-ZapretServiceValue {
+    param([string]$Name)
+
+    $key = Get-Item -LiteralPath $script:serviceKey -ErrorAction SilentlyContinue
+    if ($null -ne $key) {
+        try { $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+        finally { $key.Dispose() }
     }
 }
 
@@ -181,6 +270,8 @@ function Set-ZapretProfileLabel {
 
     if ($Profile) {
         Set-ItemProperty -LiteralPath $script:serviceKey -Name $script:profileValue -Value ([IO.Path]::GetFileNameWithoutExtension($Profile)) -ErrorAction Stop
+    } elseif ($null -ne (Get-ZapretServiceValue $script:profileValue)) {
+        Remove-ItemProperty -LiteralPath $script:serviceKey -Name $script:profileValue -ErrorAction Stop
     }
 }
 
@@ -202,29 +293,28 @@ function Unregister-ZapretService {
     [ZapretManager.ServiceConfiguration]::Unregister()
 }
 
-function Switch-ZapretProfile {
-    param([string]$Profile, $State)
+function Set-ZapretEngineConfiguration {
+    param([string]$Command, [string]$Profile, $State, [bool]$Running)
 
-    if ($Profile -notin $State.Profiles) { throw "No installed profile matches $Profile." }
-    $command = Get-ZapretServiceCommandLine $State.InstallPath $Profile
     $registered = $false
-    $changed = $false
+    $changeAttempted = $false
+    Assert-ZapretNoOtherEngine -AllowManaged
     try {
         if ($State.ServiceStatus -eq 'Missing') {
             Register-ZapretService $command $Profile
             $registered = $true
         } elseif ($State.ServiceCommand -cne $command) {
             Set-ZapretServiceRunning $false
+            $changeAttempted = $true
             Set-ZapretServiceCommand $command
-            $changed = $true
         }
-        Set-ZapretServiceRunning $true
+        Set-ZapretServiceRunning $Running
         Set-ZapretProfileLabel $Profile
     } catch {
         if ($registered) {
             Unregister-ZapretService
         } elseif ($State.ServiceCommand) {
-            if ($changed -or (Get-ItemPropertyValue -LiteralPath $script:serviceKey -Name ImagePath) -cne $State.ServiceCommand) {
+            if ($changeAttempted) {
                 Set-ZapretServiceRunning $false
                 Set-ZapretServiceCommand $State.ServiceCommand
             }
@@ -235,5 +325,46 @@ function Switch-ZapretProfile {
     }
 }
 
+function Switch-ZapretProfile {
+    param([string]$Profile, $State)
+
+    if ($Profile -notin $State.Profiles) { throw "No installed profile matches $Profile." }
+    $command = Get-ZapretServiceCommandLine $State.InstallPath $Profile
+    Set-ZapretEngineConfiguration $command $Profile $State $true
+}
+
+function Select-ZapretEngine {
+    param([Parameter(Mandatory)][ValidateSet('Zapret1', 'Zapret2')][string]$Engine)
+
+    $state = Get-ZapretState
+    if ($state.Engine -eq $Engine -and $state.InstallPath -and $state.ServiceCommand) { return }
+    if ($Engine -eq 'Zapret2') {
+        $root = Install-Zapret2Package
+    } elseif ($state.Zapret1Path) {
+        $root = $state.Zapret1Path
+    } else {
+        Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Components.psm1') -ErrorAction Stop
+        $root = Install-ZapretClassicForSelection
+    }
+    $profiles = @(Get-ZapretProfileFiles $root | Sort-Object Name | Select-Object -ExpandProperty Name)
+    if (-not $profiles.Count) { throw "В пакете $Engine нет стратегий." }
+    $profile = Get-ZapretServiceValue "ZapretManager.$Engine.Profile"
+    if ($profile -notin $profiles) {
+        $profile = if ('general.bat' -in $profiles) { 'general.bat' } else { $profiles[0] }
+    }
+    $command = Get-ZapretServiceCommandLine $root $profile
+    if ($state.ServiceCommand) {
+        if ($state.ActiveProfile -in $state.Profiles) {
+            Set-ItemProperty -LiteralPath $script:serviceKey -Name "ZapretManager.$($state.Engine).Profile" -Value $state.ActiveProfile -ErrorAction Stop
+        }
+        if ($state.Engine -eq 'Zapret1' -and $state.InstallPath) {
+            Set-ItemProperty -LiteralPath $script:serviceKey -Name 'ZapretManager.Zapret1.Path' -Value $state.InstallPath -ErrorAction Stop
+        }
+        if ($state.Running) { Assert-ZapretTrustedServiceCommand $state.ServiceCommand }
+    }
+    Set-ZapretEngineConfiguration $command $profile $state $state.Running
+}
+
 Export-ModuleMember -Function Read-ZapretProfileArguments, Assert-ZapretTrustedWinws, Get-ZapretServiceCommandLine, Set-ZapretServiceCommand,
-    Set-ZapretServiceRunning, Set-ZapretProfileLabel, Register-ZapretService, Unregister-ZapretService, Switch-ZapretProfile
+    Set-ZapretServiceRunning, Set-ZapretProfileLabel, Register-ZapretService, Unregister-ZapretService, Switch-ZapretProfile,
+    Select-ZapretEngine, Get-ZapretEngineBinaryPath, Assert-ZapretNoOtherEngine

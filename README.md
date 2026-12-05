@@ -1,6 +1,6 @@
 # Zapret Manager
 
-Приложение для Windows x64 с управлением VPN, zapret и TgWs Proxy.
+Приложение для Windows x64 с управлением VPN, Zapret, Zapret 2 и TgWs Proxy. Во вкладке **Тесты** можно выбрать движок, импортировать стратегии и сравнить результаты проверок.
 
 Сборка Windows, исходники и контрольные суммы SHA-256 доступны на странице [релизов](https://github.com/rubotadatel/zapret-manager/releases).
 

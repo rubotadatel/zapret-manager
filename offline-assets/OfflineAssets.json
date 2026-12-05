@@ -13,6 +13,18 @@
       "SourceUrl": "https://github.com/Flowseal/zapret-discord-youtube/archive/refs/tags/1.10.4.zip",
       "PublishedAt": "2026-10-20T07:44:59+03:00"
     },
+    "Zapret2": {
+      "FileName": "zapret2-v1.0.8.zip",
+      "Sha256": "f2b84934a72536ec0ab4fdf71881a7d596ba67aef3f241dc8c9bc6260e534dd2",
+      "Size": 9956238,
+      "Tag": "v1.0.8",
+      "Version": "1.0.8",
+      "Url": "https://github.com/bol-van/zapret2/releases/tag/v1.0.8",
+      "AssetUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip",
+      "AssetKind": "Zip",
+      "SourceUrl": "https://github.com/bol-van/zapret2/archive/refs/tags/v1.0.8.zip",
+      "PublishedAt": "2026-11-25T08:32:59Z"
+    },
     "TgWsProxy": {
       "FileName": "TgWsProxy_windows.exe",
       "Sha256": "859575ced24c65fadfa189bef8c75611f3f0a149633e553320434625fa84d67a",

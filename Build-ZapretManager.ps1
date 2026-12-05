@@ -43,6 +43,7 @@ $sources = @(
     'ZapretManager.VpnYaml.psm1'
     'YamlDotNet.dll'
     'ZapretManager.Offline.psm1'
+    'ZapretManager.Zapret2.psm1'
 )
 
 $offlineDirectory = Join-Path $PSScriptRoot 'offline-assets'
@@ -50,7 +51,7 @@ $manifestPath = Join-Path $offlineDirectory 'OfflineAssets.json'
 $noticesPath = Join-Path $offlineDirectory 'ThirdPartyNotices.txt'
 $yamlNoticesPath = Join-Path $PSScriptRoot 'YamlDotNet.NOTICE.txt'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$products = @('Zapret', 'TgWsProxy', 'SingBox', 'Xray')
+$products = @('Zapret', 'Zapret2', 'TgWsProxy', 'SingBox', 'Xray')
 if ($manifest.SchemaVersion -ne 1 -or $null -eq $manifest.Assets -or
     @($manifest.Assets.PSObject.Properties).Count -ne $products.Count) {
     throw 'The offline asset manifest has an unexpected format.'

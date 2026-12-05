@@ -47,7 +47,8 @@ function Get-EditableZapretRoot {
     if (-not $path) { throw 'Zapret ещё не установлен.' }
     $root = Get-Item -LiteralPath $path -Force -ErrorAction Stop
     if ($root -isnot [IO.DirectoryInfo]) { throw 'Папка Zapret отсутствует.' }
-    Assert-ZapretTrustedWinws -Path (Join-Path $root.FullName 'bin\winws.exe')
+    $exe = if ((Get-ZapretProfileEngine $root.FullName) -eq 'Zapret2') { 'bin\winws2.exe' } else { 'bin\winws.exe' }
+    Assert-ZapretTrustedWinws -Path (Join-Path $root.FullName $exe)
     Assert-ProtectedZapretItem $root
     $root
 }
@@ -192,19 +193,25 @@ function Get-ZapretStrategyImport {
 
     $root = Get-EditableZapretRoot
     $dialog = [Microsoft.Win32.OpenFileDialog]::new()
-    $dialog.Title = 'Загрузить стратегию Zapret'
-    $dialog.Filter = 'Стратегии Zapret (*.bat)|*.bat'
+    $engine = Get-ZapretProfileEngine $root.FullName
+    $extensions = if ($engine -eq 'Zapret2') { @('.bat', '.cmd', '.txt', '.conf') } else { @('.bat', '.cmd') }
+    $pattern = ($extensions | ForEach-Object { "*$_" }) -join ';'
+    $dialog.Title = if ($engine -eq 'Zapret2') { 'Загрузить стратегию zapret2' } else { 'Загрузить стратегию zapret' }
+    $dialog.Filter = "Стратегии ($pattern)|$pattern"
     $dialog.CheckFileExists = $true
     if ($dialog.ShowDialog($Owner) -ne $true) { return }
     $file = Get-Item -LiteralPath $dialog.FileName -Force -ErrorAction Stop
     if ($file -isnot [IO.FileInfo]) { throw 'Выберите файл стратегии Zapret.' }
-    Assert-ZapretFileName $file.Name '.bat'
-    $snapshot = Read-ZapretEditableText $file
-    if (Test-Path -LiteralPath (Join-Path $root.FullName $snapshot.Name)) {
+    if ($file.Extension -notin $extensions) { throw 'Формат файла не подходит для выбранного движка.' }
+    Assert-ZapretFileName $file.Name $file.Extension
+    $name = [IO.Path]::ChangeExtension($file.Name, '.bat')
+    Assert-ZapretFileName $name '.bat'
+    if (Test-Path -LiteralPath (Join-Path $root.FullName $name)) {
         throw 'Стратегия с таким именем уже есть. Переименуйте файл перед импортом.'
     }
-    $null = ConvertTo-ZapretImportedProfile -InstallPath $root.FullName -Profile $snapshot.Name -Text $snapshot.Text
-    [pscustomobject]@{ Name = $snapshot.Name; Text = $snapshot.Text }
+    $snapshot = Read-ZapretEditableText $file
+    $data = ConvertTo-ZapretImportedProfile -InstallPath $root.FullName -Profile $name -Text $snapshot.Text -OptionFile:($file.Extension -in '.txt', '.conf')
+    [pscustomobject]@{ Name = $name; Text = $data }
 }
 
 function Show-ZapretListsEditor {

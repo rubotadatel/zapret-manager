@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)]
     [ValidateSet('StartZapret', 'StopZapret', 'StartTgWsProxy', 'StopTgWsProxy', 'StopBoth',
         'CheckUpdates', 'CheckAppUpdate', 'InstallZapret', 'InstallTgWsProxy', 'AutoUpdateZapret', 'AutoUpdateTgWsProxy',
-        'RemoveZapret', 'RemoveTgWsProxy', 'SetDns', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings',
+        'RemoveZapret', 'RemoveTgWsProxy', 'SetDns', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine',
         'VpnRefresh', 'VpnConnect', 'VpnDisconnect', 'VpnPing')]
     [string]$Action,
 
@@ -18,6 +18,8 @@ param(
     [int]$InterfaceIndex,
     [ValidateSet('Automatic', 'Google', 'Cloudflare', 'Yandex')]
     [string]$Provider,
+    [ValidateSet('Zapret1', 'Zapret2')]
+    [string]$Engine,
     [ValidatePattern('^[a-fA-F0-9]{32}$')]
     [string]$VpnProfileId,
     [ValidatePattern('^[a-fA-F0-9]{64}$')]
@@ -43,7 +45,7 @@ try {
         throw 'Это действие выполняется из обычного запуска Zapret Manager.'
     }
     if ($Action -in 'StartZapret', 'StopZapret', 'StopBoth', 'InstallZapret', 'AutoUpdateZapret',
-        'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings') {
+        'RemoveZapret', 'SetDns', 'VpnConnect', 'VpnDisconnect', 'SaveZapretList', 'ImportZapretStrategy', 'SetZapretServiceSettings', 'SelectZapretEngine') {
         if (-not $elevated) {
             throw 'Для этого действия нужны права администратора Windows.'
         }
@@ -54,6 +56,12 @@ try {
         if (-not $locked) { throw 'Zapret Manager уже выполняет другое действие.' }
     }
     switch ($Action) {
+        'SelectZapretEngine' {
+            if (-not $Engine) { throw 'Выберите движок Zapret.' }
+            Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Service.psm1') -ErrorAction Stop
+            Select-ZapretEngine -Engine $Engine | Out-Null
+            $outcome.Message = if ($Engine -eq 'Zapret2') { 'Выбран Zapret 2.' } else { 'Выбран классический Zapret.' }
+        }
         'StartZapret' {
             Start-ManagedZapret
             $outcome.Message = 'Zapret включён.'
@@ -92,6 +100,7 @@ try {
             } else { 'Новой версии Zapret Manager для Windows нет.' }
         }
         'SetZapretServiceSettings' {
+            if ((Get-ZapretState).Engine -eq 'Zapret2') { throw 'Настройки service.bat доступны для классического Zapret.' }
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.ServiceSettings.psm1') -ErrorAction Stop
             $text = Read-ZapretWorkerRequestText -WorkerRoot $PSScriptRoot
             if ([string]::IsNullOrWhiteSpace($text) -or $text.Length -gt 32768 -or -not $text.TrimStart().StartsWith('{')) {

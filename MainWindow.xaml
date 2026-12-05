@@ -691,7 +691,7 @@
                                                 <TextBlock x:Name="ServiceText" Foreground="#D2E6EE" Text="Проверка службы…"
                                                            AutomationProperties.LiveSetting="Polite"/>
                                             </StackPanel>
-                                            <TextBlock Text="Zapret" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
+                                            <TextBlock x:Name="HomeEngineTitle" Text="Zapret" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
                                             <TextBlock x:Name="CurrentProfile" Text="Профиль не определён" Foreground="#D3E2F0"
                                                        FontSize="13" Margin="0,5,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                                        LineHeight="18" LineStackingStrategy="BlockLineHeight" MaxHeight="36"
@@ -850,6 +850,13 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
+                    <StackPanel>
+                        <WrapPanel Margin="0,0,0,10" VerticalAlignment="Center">
+                            <TextBlock Text="Движок" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Button x:Name="SelectZapret1Button" Content="Zapret" Style="{StaticResource ActionButton}" Margin="0,0,6,0"/>
+                            <Button x:Name="SelectZapret2Button" Content="Zapret 2" Style="{StaticResource ActionButton}"/>
+                            <TextBlock x:Name="EngineStatusText" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        </WrapPanel>
                     <DockPanel x:Name="TestsActions" Margin="0,0,0,11" LastChildFill="True">
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="TestActiveButton" Content="Проверить активный" Style="{StaticResource ActionButton}"
@@ -867,12 +874,13 @@
                                    VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"
                                    AutomationProperties.LiveSetting="Polite"/>
                     </DockPanel>
+                    </StackPanel>
                     <Border x:Name="StrategyFolderPanel" Grid.Row="1" Style="{StaticResource Panel}" Margin="0,0,0,10" Padding="12,8">
                         <DockPanel LastChildFill="True">
                             <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <Button x:Name="AutotuneResultsButton" Content="Итоги подбора" Style="{StaticResource ActionButton}"
                                         Visibility="Collapsed" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
-                                <Button x:Name="TestsImportStrategyButton" Content="Импортировать .bat" Style="{StaticResource ActionButton}"
+                                <Button x:Name="TestsImportStrategyButton" Content="Импортировать стратегию" Style="{StaticResource ActionButton}"
                                         IsEnabled="False" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
                                 <Button x:Name="TestsEditListsButton" Content="Редактор lists" Style="{StaticResource ActionButton}"
                                         IsEnabled="False" MinHeight="34" Padding="10,5" Margin="6,3,0,3"/>
@@ -880,7 +888,7 @@
                                         Style="{StaticResource ActionButton}" IsEnabled="False" MinHeight="34" Padding="10,5"
                                         Margin="6,3,0,3"/>
                             </WrapPanel>
-                            <TextBlock Text="Стратегии winws 1.x и списки Zapret"
+                            <TextBlock Text="Стратегии и списки выбранного движка"
                                        TextWrapping="Wrap" Style="{StaticResource Muted}" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
@@ -1392,7 +1400,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как добавить свою стратегию или изменить список доменов?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Во вкладке «Тесты» нажмите «Импортировать .bat» и выберите стратегию для winws 1.x. Она появится в списке профилей. Для правки существующего .txt нажмите «Редактор lists», выберите файл и сохраните изменения."
+                                    <TextBlock Text="Во вкладке «Тесты» выберите Zapret или Zapret 2 и нажмите «Импортировать стратегию». Для обоих движков подходят совместимые .bat и .cmd, для Zapret 2 также можно импортировать файл аргументов .txt или .conf. Профили и результаты каждого движка хранятся отдельно. Через «Редактор lists» можно изменить списки выбранного движка."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Где найти Game Filter, IPSet и проверку обновлений из service.bat?" Style="{StaticResource FaqQuestion}">

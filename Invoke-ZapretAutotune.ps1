@@ -240,6 +240,7 @@ function Invoke-ZmAutotune {
     $restore = $false
     $created = [Collections.Generic.List[string]]::new()
     try {
+        if ($snapshot.PSObject.Properties['Engine'] -and $snapshot.Engine -eq 'Zapret2') { throw 'Для Zapret 2 используйте «Проверить стратегии…».' }
         if (-not $snapshot.InstallPath -or -not $snapshot.Profiles.Count) { throw 'Не найдены установленные профили zapret.' }
         if ($snapshot.ServiceStatus -notin 'Missing','Running','Stopped') { throw 'Дождитесь устойчивого состояния службы zapret.' }
         $binary = Join-Path $snapshot.InstallPath 'bin\winws.exe'

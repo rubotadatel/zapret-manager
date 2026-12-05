@@ -461,6 +461,11 @@ internal static partial class Launcher
                 if (!Regex.IsMatch(request[3], @"\Av?[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z")) return false;
                 options.AddRange(new[] { "-Tag", request[3] });
                 break;
+            case "SelectZapretEngine":
+                string engine = request[5];
+                if (engine != "Zapret1" && engine != "Zapret2") return false;
+                options.AddRange(new[] { "-Engine", engine });
+                break;
             case "SetDns":
                 int interfaceIndex;
                 string provider = request[5];

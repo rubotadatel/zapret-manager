@@ -17,6 +17,22 @@ https://github.com/basil00/WinDivert/archive/refs/tags/v2.2.2.zip
 https://cygwin.com/licensing.html
 https://cygwin.com/git.html
 
+bol-van zapret2 1.0.8 (MIT), Copyright (c) 2016-2026 bol-van
+Встроен оригинальный архив автора. Устанавливаются winws2 и библиотеки Windows x64,
+два модуля Lua и полный текст лицензии из docs/LICENSE.txt.
+https://github.com/bol-van/zapret2/releases/tag/v1.0.8
+https://github.com/bol-van/zapret2/archive/refs/tags/v1.0.8.zip
+https://github.com/bol-van/zapret2/blob/v1.0.8/docs/LICENSE.txt
+https://github.com/bol-van/zapret2/blob/v1.0.8/docs/compile/build_howto_windows.txt
+Исходный код LuaJIT, Cygwin и WinDivert
+https://github.com/openresty/luajit2
+https://github.com/openresty/luajit2/blob/v2.1-agentzh/COPYRIGHT
+LuaJIT and its Lua components are covered by the MIT license reproduced below.
+Copyright (C) 2005-2026 Mike Pall; Copyright (C) 2017-2018 Yichun Zhang and OpenResty Inc.
+Copyright (C) 1994-2012 Lua.org, PUC-Rio. The included dlmalloc code by Doug Lea is in the public domain.
+https://cygwin.com/git.html
+https://github.com/basil00/WinDivert/archive/refs/tags/v2.2.2.zip
+
 Flowseal TgWs Proxy 1.12.0 (MIT)
 https://github.com/Flowseal/tg-ws-proxy/releases/tag/v1.12.0
 https://github.com/Flowseal/tg-ws-proxy/archive/refs/tags/v1.12.0.zip

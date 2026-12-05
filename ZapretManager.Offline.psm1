@@ -10,7 +10,7 @@ function Get-ZapretOfflineManifestPath {
 function Get-ZapretBundledRelease {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('Zapret', 'TgWsProxy', 'SingBox', 'Xray')][string]$Product,
+        [Parameter(Mandatory)][ValidateSet('Zapret', 'Zapret2', 'TgWsProxy', 'SingBox', 'Xray')][string]$Product,
         [string]$Tag
     )
 
@@ -28,6 +28,7 @@ function Get-ZapretBundledRelease {
     }
     $repositories = @{
         Zapret = 'Flowseal/zapret-discord-youtube'; TgWsProxy = 'Flowseal/tg-ws-proxy'
+        Zapret2 = 'bol-van/zapret2'
         SingBox = 'SagerNet/sing-box'; Xray = 'XTLS/Xray-core'
     }
     $prefix = 'https://github.com/' + $repositories[$Product] + '/releases'
@@ -47,7 +48,7 @@ function Get-ZapretBundledRelease {
 function Save-ZapretBundledAsset {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][ValidateSet('Zapret', 'TgWsProxy', 'SingBox', 'Xray')][string]$Product,
+        [Parameter(Mandatory)][ValidateSet('Zapret', 'Zapret2', 'TgWsProxy', 'SingBox', 'Xray')][string]$Product,
         [Parameter(Mandatory)][string]$Destination,
         [string]$Tag,
         [string]$ExpectedSha256
@@ -64,7 +65,7 @@ function Save-ZapretBundledAsset {
         if ($root -ine [IO.Path]::GetFullPath($PSScriptRoot)) {
             throw 'Встроенный файл передан из другой рабочей папки.'
         }
-        if ($Product -in 'Zapret', 'TgWsProxy') {
+        if ($Product -in 'Zapret', 'Zapret2', 'TgWsProxy') {
             if ($env:ZAPRET_MANAGER_OFFLINE_PRODUCT -cne $Product) {
                 throw 'EXE подготовил другой компонент.'
             }

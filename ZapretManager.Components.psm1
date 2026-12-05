@@ -109,14 +109,16 @@ function Get-ZapretStandaloneProcess {
     param([string]$InstallPath)
 
     if (-not $InstallPath) { return }
-    $expected = Join-Path $InstallPath 'bin\winws.exe'
-    Get-Process -Name winws -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $expected }
+    $expected = Get-ZapretEngineBinaryPath $InstallPath
+    $processName = [IO.Path]::GetFileNameWithoutExtension($expected)
+    Get-Process -Name $processName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $expected }
 }
 
 function Get-ZapretManagerHomeState {
     $state = Get-ZapretState
     [pscustomobject]@{
         Zapret = [pscustomobject]@{
+            Engine = $state.Engine
             Installed = [bool]$state.InstallPath
             Running = $state.Running -or [bool](Get-ZapretStandaloneProcess $state.InstallPath)
             Registered = [bool]$state.ServiceCommand
@@ -232,6 +234,8 @@ function Get-ZapretManagerReleaseOffers {
     $home = Get-ZapretManagerHomeState
     foreach ($product in @('Zapret', 'TgWsProxy')) {
         $installed = $home.$product
+        $inactive = $product -eq 'Zapret' -and $installed.PSObject.Properties['Engine'] -and $installed.Engine -eq 'Zapret2'
+        if ($inactive) { $installed = [pscustomobject]@{ Installed = $false; Version = $null } }
         $bundled = Get-ZapretBundledRelease -Product $product
         if ($BundledOnly -and -not $bundled) { continue }
         try {
@@ -268,6 +272,7 @@ function Get-ZapretManagerReleaseOffers {
 function Test-ComponentAutoUpdate {
     param([string]$Product, $InstalledComponent, $Release)
 
+    if ($Product -eq 'Zapret' -and $InstalledComponent.PSObject.Properties['Engine'] -and $InstalledComponent.Engine -eq 'Zapret2') { return $false }
     if (-not $InstalledComponent.Installed -or -not $Release.InstallSupported -or
         $Release.Digest -cnotmatch '\Asha256:[0-9a-f]{64}\z') { return $false }
     $current = ([string]$InstalledComponent.Version).TrimStart([char[]]'vV')
@@ -545,10 +550,11 @@ function Initialize-ZapretUserLists {
 }
 
 function Install-ManagedZapret {
-    param($Release, [switch]$OnlineOnly)
+    param($Release, [switch]$OnlineOnly, [switch]$PackageOnly)
 
     $state = Get-ZapretState
-    if ($state.InstallPath -and -not (Compare-InstalledRelease $state.Version $Release.Version)) { return }
+    if (-not $PackageOnly -and $state.Engine -eq 'Zapret2') { throw 'Для обновления Flowseal выберите классический Zapret.' }
+    if (-not $PackageOnly -and $state.InstallPath -and -not (Compare-InstalledRelease $state.Version $Release.Version)) { return }
     if ($Release.Version -notmatch '^1\.\d+\.\d+$') { throw 'This GUI handles the Flowseal 1.x winws format.' }
     $programFiles = Get-ZapretProgramFiles
     $destination = Join-Path $programFiles ('zapret-discord-youtube-' + $Release.Version)
@@ -574,8 +580,10 @@ function Install-ManagedZapret {
                 throw "The new release is missing $required."
             }
         }
-        Initialize-ZapretUserLists $extracted.FullName $state.InstallPath
-        $profile = Get-DefaultZapretProfile $extracted.FullName $state.ActiveProfile
+        $previous = if (-not $PackageOnly) { $state.InstallPath }
+        $preferred = if (-not $PackageOnly) { $state.ActiveProfile }
+        Initialize-ZapretUserLists $extracted.FullName $previous
+        $profile = Get-DefaultZapretProfile $extracted.FullName $preferred
         $null = Read-ZapretProfileArguments $extracted.FullName $profile
         if ($retainedDriver) {
             $existingBin = Join-Path $destination 'bin'
@@ -600,6 +608,7 @@ function Install-ManagedZapret {
             $newPath = $destination
         }
         $command = Get-ZapretServiceCommandLine $destination $profile
+        if ($PackageOnly) { return $destination }
         if ($state.ServiceCommand) {
             $switchAttempted = $true
             Set-ZapretServiceRunning $false
@@ -633,8 +642,15 @@ function Install-ManagedZapret {
     }
 }
 
+function Install-ZapretClassicForSelection {
+    $release = Get-ZapretBundledRelease -Product Zapret
+    if (-not $release) { throw 'Встроенный пакет Flowseal недоступен.' }
+    Install-ManagedZapret $release -PackageOnly
+}
+
 function Remove-ManagedZapret {
     $state = Get-ZapretState
+    if ($state.Engine -eq 'Zapret2') { throw 'Для удаления пакета Flowseal выберите классический Zapret.' }
     if (-not $state.InstallPath) { return }
     $removedService = $false
     try {
@@ -677,4 +693,4 @@ function Install-ZapretManagerRelease {
 
 Export-ModuleMember -Function Get-ZapretManagerHomeState, Get-ZapretManagerReleaseOffers,
     Start-ManagedZapret, Stop-ManagedZapret, Start-ManagedTgWsProxy, Stop-ManagedTgWsProxy,
-    Install-ZapretManagerRelease, Remove-ManagedZapret, Remove-ManagedTgWsProxy
+    Install-ZapretManagerRelease, Install-ZapretClassicForSelection, Remove-ManagedZapret, Remove-ManagedTgWsProxy
