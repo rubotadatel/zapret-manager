@@ -14,13 +14,16 @@
       "PublishedAt": "2026-10-20T07:44:59+03:00"
     },
     "Zapret2": {
-      "FileName": "zapret2-v1.0.8.zip",
-      "Sha256": "f2b84934a72536ec0ab4fdf71881a7d596ba67aef3f241dc8c9bc6260e534dd2",
-      "Size": 9956238,
+      "FileName": "zapret2-v1.0.8-windows-x64.zip",
+      "Sha256": "a56c545617a100edb79a2f871d7e2f680c6f794d2902fe99235cf08ed47a4aea",
+      "Size": 3904135,
       "Tag": "v1.0.8",
       "Version": "1.0.8",
       "Url": "https://github.com/bol-van/zapret2/releases/tag/v1.0.8",
-      "AssetUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip",
+      "AssetUrl": null,
+      "UpstreamFileName": "zapret2-v1.0.8.zip",
+      "UpstreamSha256": "f2b84934a72536ec0ab4fdf71881a7d596ba67aef3f241dc8c9bc6260e534dd2",
+      "UpstreamAssetUrl": "https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip",
       "AssetKind": "Zip",
       "SourceUrl": "https://github.com/bol-van/zapret2/archive/refs/tags/v1.0.8.zip",
       "PublishedAt": "2026-11-25T08:32:59Z"

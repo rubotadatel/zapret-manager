@@ -2,7 +2,7 @@
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Offline.psm1') -ErrorAction Stop
 
 $script:version = '1.0.8'
-$script:archiveHash = 'f2b84934a72536ec0ab4fdf71881a7d596ba67aef3f241dc8c9bc6260e534dd2'
+$script:archiveHash = 'a56c545617a100edb79a2f871d7e2f680c6f794d2902fe99235cf08ed47a4aea'
 $script:files = [ordered]@{
     'bin\winws2.exe'       = '9118b6b67c9f666f22c86f79323937b8f0d79f4358f1eec96f6c00cbdd61bed6'
     'bin\cygwin1.dll'      = '103104a52e5293ce418944725df19e2bf81ad9269b9a120d71d39028e821499b'
@@ -11,6 +11,12 @@ $script:files = [ordered]@{
     'lua\zapret-lib.lua'   = '79046853613128d8fcba19921a90ec91187f877ead6b893b155c1d7f7804e74e'
     'lua\zapret-antidpi.lua' = 'ff6165a12d37915a98caef6462fe5bdd0138e567e447d1f65e33b5bb4e398424'
     'docs\LICENSE.txt'     = 'd089978dd77d53cb6aa5dff51cfdbff617e52dd44af1ac44a6df02c6644f17d5'
+}
+
+function Get-Zapret2WindowsFileHashes {
+    $hashes = [ordered]@{}
+    foreach ($file in $script:files.Keys) { $hashes[$file] = $script:files[$file] }
+    $hashes
 }
 
 function Get-Zapret2InstallPath {
@@ -91,16 +97,16 @@ function Assert-Zapret2Package {
 function Expand-Zapret2Package {
     param([string]$Archive, [string]$Destination)
     Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
-    $prefix = "zapret2-v$script:version/"
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         foreach ($directory in 'bin', 'lua', 'docs', 'lists') {
             [void][IO.Directory]::CreateDirectory((Join-Path $Destination $directory))
         }
+        if ($zip.Entries.Count -ne $script:files.Count) { throw 'В архиве Zapret 2 неверный состав файлов.' }
         foreach ($file in $script:files.Keys) {
-            $source = $file.Replace('\', '/').Replace('bin/', 'binaries/windows-x86_64/')
-            $entry = $zip.GetEntry($prefix + $source)
-            if ($null -eq $entry) { throw "В официальном архиве отсутствует файл $source." }
+            $source = $file.Replace('\', '/')
+            $entry = $zip.GetEntry($source)
+            if ($null -eq $entry) { throw "В Windows-пакете отсутствует файл $source." }
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $Destination $file))
         }
     } finally { $zip.Dispose() }
@@ -131,7 +137,7 @@ function Install-Zapret2Package {
     [void][IO.Directory]::CreateDirectory($stage)
     try {
         Assert-Zapret2ProtectedItem $stage
-        $archive = Join-Path $stage 'upstream.zip'
+        $archive = Join-Path $stage 'windows.zip'
         if (-not (Save-ZapretBundledAsset -Product Zapret2 -Tag "v$script:version" -ExpectedSha256 $script:archiveHash -Destination $archive)) {
             throw 'Встроенный архив zapret2 не найден.'
         }
@@ -168,4 +174,4 @@ function Install-Zapret2Package {
     }
 }
 
-Export-ModuleMember -Function Get-Zapret2InstallPath, Assert-Zapret2Package, Install-Zapret2Package
+Export-ModuleMember -Function Get-Zapret2WindowsFileHashes, Get-Zapret2InstallPath, Assert-Zapret2Package, Install-Zapret2Package

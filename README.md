@@ -12,7 +12,7 @@
 
 Во вкладке **Работа сайтов** для Windows менеджер раз в минуту измеряет время ответа Google, Яндекса, AWS, Cloudflare и добавленных вами адресов через текущее сетевое подключение. Для каждого адреса строится отдельный график.
 
-Windows-приложение находится в корне репозитория. Для сборки из исходников понадобятся Windows PowerShell 5.1, .NET Framework 4.x и четыре файла из манифеста [offline-assets/OfflineAssets.json](offline-assets/OfflineAssets.json). [Руководство по Windows и сборке](docs/Windows.md)
+Windows-приложение находится в корне репозитория. Для сборки из исходников понадобятся Windows PowerShell 5.1, .NET Framework 4.x и пакеты из манифеста [offline-assets/OfflineAssets.json](offline-assets/OfflineAssets.json). [Руководство по Windows и сборке](docs/Windows.md)
 
 Код отдельной версии для macOS находится в [macOS](macOS/). [Инструкция для macOS](macOS/README.md)
 
@@ -22,4 +22,4 @@ Windows-приложение находится в корне репозитор
 
 ## Если сработал Microsoft Defender
 
-Необходимо в журнале защиты Microsoft Defender добавить приложение в исключение
+Если Defender поместил EXE в карантин, оставьте файл там. В журнале защиты можно посмотреть название обнаружения. Для обращения к разработчику укажите его, версию менеджера и SHA-256 файла из описания релиза.

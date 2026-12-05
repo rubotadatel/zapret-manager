@@ -8,7 +8,8 @@ Import-Module (Join-Path $project 'ZapretManager.Offline.psm1') -Force
 $packageModule = Import-Module (Join-Path $project 'ZapretManager.Zapret2.psm1') -PassThru
 Import-Module (Join-Path $project 'ZapretManager.Profiles.psm1') -ErrorAction Stop
 $release = Get-ZapretBundledRelease -Product Zapret2
-if ($release.Tag -cne 'v1.0.8' -or $release.AssetSize -ne 9956238) { throw 'Unexpected bundled release.' }
+if ($release.Tag -cne 'v1.0.8' -or $release.AssetName -cne 'zapret2-v1.0.8-windows-x64.zip' -or $release.AssetUrl -or
+    $release.AssetSize -ne 3904135 -or $release.Digest -cne 'sha256:a56c545617a100edb79a2f871d7e2f680c6f794d2902fe99235cf08ed47a4aea') { throw 'Unexpected bundled release.' }
 
 $scratchBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $scratch = [IO.Directory]::CreateDirectory((Join-Path $scratchBase ('Zapret2-qa-' + [guid]::NewGuid().ToString('N'))))
@@ -17,6 +18,9 @@ try {
     if (-not (Save-ZapretBundledAsset -Product Zapret2 -Destination $zip)) { throw 'Offline archive missing.' }
     $pack = Join-Path $scratch.FullName 'package with spaces'
     & $packageModule { param($zipFile, $target) Expand-Zapret2Package $zipFile $target } $zip $pack
+    $regenerated = Join-Path $scratch.FullName 'regenerated.zip'
+    & (Join-Path $project 'New-Zapret2WindowsPackage.ps1') -InstallPath $pack -OutputPath $regenerated
+    if ((Get-FileHash -LiteralPath $regenerated).Hash -cne (Get-FileHash -LiteralPath $zip).Hash) { throw 'Windows package is not reproducible.' }
     $command = Read-ZapretProfileArguments $pack 'general.bat'
     if ($command -notmatch '--wf-tcp-out=443' -or $command -notmatch '--lua-desync=multisplit:pos=1,midsld' -or
         [regex]::Matches($command, '--lua-init=').Count -ne 2) { throw 'Incorrect command in bundled general.bat.' }
@@ -109,6 +113,12 @@ if ($ManagerExecutable) {
     $call = [object[]]@($fields, $sid, $null, $null, $null)
     if (-not $broker.Invoke($null, $call) -or $call[2] -cne 'Invoke-ZapretManagerOperations.ps1' -or
         $call[3].Count -ne 6 -or $call[3][1] -cne 'InstallZapret2' -or $null -ne $call[4]) { throw 'Wrong standalone install worker route.' }
-    if ('ZapretManager.Offline.Zapret2' -notin $assembly.GetManifestResourceNames()) { throw 'Missing embedded zapret2 archive.' }
+    $payload = $assembly.GetManifestResourceStream('ZapretManager.Offline.Zapret2')
+    if ($null -eq $payload) { throw 'Missing embedded zapret2 archive.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash($payload)).Replace('-', '').ToLowerInvariant()
+        if ($release.Digest -cne ('sha256:' + $digest)) { throw 'EXE contains a different zapret2 archive.' }
+    } finally { $sha.Dispose(); $payload.Dispose() }
     Write-Output 'Verified packaged EXE resources and worker routing for both engines.'
 }

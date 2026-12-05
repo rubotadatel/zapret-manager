@@ -32,8 +32,17 @@ function Get-ZapretBundledRelease {
         SingBox = 'SagerNet/sing-box'; Xray = 'XTLS/Xray-core'
     }
     $prefix = 'https://github.com/' + $repositories[$Product] + '/releases'
-    if ($asset.Url -cne "$prefix/tag/$($asset.Tag)" -or
-        $asset.AssetUrl -cne "$prefix/download/$($asset.Tag)/$($asset.FileName)") {
+    $upstreamName = $asset.FileName
+    $upstreamUrl = $asset.AssetUrl
+    if ($Product -eq 'Zapret2') {
+        $upstreamName = $asset.UpstreamFileName
+        $upstreamUrl = $asset.UpstreamAssetUrl
+        if ($asset.AssetUrl -or $asset.FileName -cne "zapret2-$($asset.Tag)-windows-x64.zip" -or
+            $upstreamName -cne "zapret2-$($asset.Tag).zip" -or $asset.UpstreamSha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Некорректные сведения о происхождении Windows-пакета Zapret 2.'
+        }
+    }
+    if ($asset.Url -cne "$prefix/tag/$($asset.Tag)" -or $upstreamUrl -cne "$prefix/download/$($asset.Tag)/$upstreamName") {
         throw 'Встроенный компонент не соответствует официальному релизу.'
     }
     [pscustomobject]@{

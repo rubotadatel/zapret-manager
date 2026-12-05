@@ -2,7 +2,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $project = Split-Path $PSScriptRoot -Parent
 Import-Module (Join-Path $project 'ZapretManager.Profiles.psm1') -Force
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Import-Module (Join-Path $project 'ZapretManager.Offline.psm1') -Force
+$module = Import-Module (Join-Path $project 'ZapretManager.Zapret2.psm1') -PassThru
 
 function Assert-Rejected([scriptblock]$Action, [string]$Case) {
     try { $null = & $Action } catch { return }
@@ -14,21 +15,10 @@ $scratch = Join-Path $tempRoot ('zapret-profiles-' + [guid]::NewGuid().ToString(
 $first = Join-Path $scratch 'classic'
 $second = Join-Path $scratch 'second engine'
 try {
-    foreach ($path in $first, $second) {
-        [void][IO.Directory]::CreateDirectory((Join-Path $path 'bin'))
-    }
-    [void][IO.Directory]::CreateDirectory((Join-Path $second 'lua'))
-    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $project 'offline-assets\zapret2-v1.0.8.zip'))
-    try {
-        foreach ($name in 'zapret-lib.lua', 'zapret-antidpi.lua') {
-            $entry = $archive.GetEntry("zapret2-v1.0.8/lua/$name")
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $second "lua\$name"))
-        }
-        foreach ($name in 'winws2.exe', 'cygwin1.dll', 'WinDivert.dll') {
-            $entry = $archive.GetEntry("zapret2-v1.0.8/binaries/windows-x86_64/$name")
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $second "bin\$name"))
-        }
-    } finally { $archive.Dispose() }
+    [void][IO.Directory]::CreateDirectory((Join-Path $first 'bin'))
+    $zip = Join-Path $scratch 'windows.zip'
+    if (-not (Save-ZapretBundledAsset -Product Zapret2 -Destination $zip)) { throw 'Bundled Zapret 2 package missing.' }
+    & $module { param($archive,$target) Expand-Zapret2Package $archive $target } $zip $second
     $v1 = 'winws.exe --wf-tcp=443 --filter-tcp=443 --dpi-desync=fake'
     $capture = '--wf-tcp-out=443'
     $rules = '--filter-tcp=443 --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld'
@@ -39,7 +29,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $path 'mixed.bat'), ($v1, $v2 -join [Environment]::NewLine))
     }
     if (@(Get-ZapretProfileFiles $first | ForEach-Object Name) -join ',' -ne 'first.bat' -or
-        @(Get-ZapretProfileFiles $second | ForEach-Object Name) -join ',' -ne 'second.bat') { throw 'Discovery did not isolate the engines.' }
+        @(Get-ZapretProfileFiles $second | ForEach-Object Name | Sort-Object) -join ',' -ne 'general.bat,second.bat') { throw 'Discovery did not isolate the engines.' }
     Assert-Rejected { ConvertTo-ZapretImportedProfile $first 'wrong.bat' $v2 } 'v2 on v1'
     Assert-Rejected { ConvertTo-ZapretImportedProfile $second 'wrong.bat' $v1 } 'v1 on v2'
     Assert-Rejected { Read-ZapretProfileArguments $second 'mixed.bat' } 'mixed engines'

@@ -3,6 +3,7 @@ Set-StrictMode -Version 2.0
 $project = Split-Path $PSScriptRoot -Parent
 Import-Module (Join-Path $project 'ZapretManager.ProfileComposition.psm1') -Force
 Import-Module (Join-Path $project 'ZapretManager.Profiles.psm1') -Force
+Import-Module (Join-Path $project 'ZapretManager.Offline.psm1') -Force
 $module = Import-Module (Join-Path $project 'ZapretManager.Zapret2.psm1') -Force -PassThru
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $scratch = Join-Path $temp ('zapret2-composition-' + [guid]::NewGuid().ToString('N'))
@@ -33,7 +34,9 @@ function Assert-Generated($Profile) {
 }
 try {
     [void][IO.Directory]::CreateDirectory($scratch)
-    & $module { param($zip,$target) Expand-Zapret2Package $zip $target } (Join-Path $project 'offline-assets\zapret2-v1.0.8.zip') $pack
+    $zip = Join-Path $scratch 'windows.zip'
+    if (-not (Save-ZapretBundledAsset -Product Zapret2 -Destination $zip)) { throw 'Bundled Zapret 2 package missing.' }
+    & $module { param($archive,$target) Expand-Zapret2Package $archive $target } $zip $pack
     $seeds = @(Get-Zapret2AutotuneSeeds $pack)
     if ($seeds.Count -lt 2 -or @($seeds.ProfileName | Select-Object -Unique).Count -ne $seeds.Count) { throw 'Expected distinct candidates on a clean installation.' }
     $firstArgs = Assert-Generated $seeds[0]

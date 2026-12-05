@@ -45,8 +45,9 @@
 
 ## Сборка из исходников
 
-1. Откройте `offline-assets/OfflineAssets.json` и поместите каждый файл по ссылке `AssetUrl` в папку `offline-assets` под именем `FileName`.
-2. Запустите `.\Build-ZapretManager.ps1` из Windows PowerShell 5.1 с установленным .NET Framework 4.x. Скрипт проверит SHA‑256 компонентов и соберёт `dist\ZapretManager.exe`.
+1. Для компонентов с полем `AssetUrl` в `offline-assets/OfflineAssets.json` поместите файл в папку `offline-assets` под именем `FileName`.
+2. Подготовьте пакет Zapret 2 для Windows в PowerShell 5.1. При наличии установленного движка выполните `.\New-Zapret2WindowsPackage.ps1 -InstallPath "$env:ProgramFiles\Zapret Manager\zapret2-1.0.8"`. Если используете официальный архив версии 1.0.8, укажите его путь в параметре `-UpstreamArchive`. Ссылка на источник и SHA-256 указаны в полях `UpstreamAssetUrl` и `UpstreamSha256`. Скрипт сверит семь Windows-файлов по отдельности и проверит итоговый ZIP по контрольной сумме манифеста.
+3. Запустите `.\Build-ZapretManager.ps1` с установленным .NET Framework 4.x. Скрипт проверит SHA-256 пакетов и соберёт `dist\ZapretManager.exe`.
 
 Лицензии сторонних компонентов и ссылки на их исходники доступны в приложении и в `offline-assets/ThirdPartyNotices.txt`. Лицензия YamlDotNet приведена в `YamlDotNet.NOTICE.txt`.
 

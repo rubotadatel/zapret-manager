@@ -67,7 +67,15 @@ $assets = @(
             $asset.Tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]{0,79}$') {
             throw "Invalid filename, digest or tag in the offline manifest for $product."
         }
-        $payload = Get-Item -LiteralPath (Join-Path $offlineDirectory $asset.FileName) -Force
+        $payloadPath = Join-Path $offlineDirectory $asset.FileName
+        if ($product -eq 'Zapret2' -and -not [IO.File]::Exists($payloadPath)) {
+            $upstream = Join-Path $offlineDirectory $asset.UpstreamFileName
+            if (-not [IO.File]::Exists($upstream)) {
+                throw 'Prepare offline-assets with New-Zapret2WindowsPackage.ps1 using a verified Windows installation or the official source archive.'
+            }
+            & (Join-Path $PSScriptRoot 'New-Zapret2WindowsPackage.ps1') -UpstreamArchive $upstream
+        }
+        $payload = Get-Item -LiteralPath $payloadPath -Force
         $size = [long]$asset.Size
         if ($payload -isnot [IO.FileInfo] -or ($payload.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $size -le 0 -or $payload.Length -ne $size -or

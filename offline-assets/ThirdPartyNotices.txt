@@ -18,8 +18,9 @@ https://cygwin.com/licensing.html
 https://cygwin.com/git.html
 
 bol-van zapret2 1.0.8 (MIT), Copyright (c) 2016-2026 bol-van
-Встроен оригинальный архив автора. Устанавливаются winws2 и библиотеки Windows x64,
-два модуля Lua и полный текст лицензии из docs/LICENSE.txt.
+Встроенный пакет Windows x64 включает winws2.exe, cygwin1.dll, WinDivert.dll,
+WinDivert64.sys, zapret-lib.lua, zapret-antidpi.lua и docs/LICENSE.txt.
+Сборщик сверяет SHA-256 каждого файла с официальным релизом автора.
 https://github.com/bol-van/zapret2/releases/tag/v1.0.8
 https://github.com/bol-van/zapret2/archive/refs/tags/v1.0.8.zip
 https://github.com/bol-van/zapret2/blob/v1.0.8/docs/LICENSE.txt
