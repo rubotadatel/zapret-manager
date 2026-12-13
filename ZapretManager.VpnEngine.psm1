@@ -336,6 +336,8 @@ function Get-ZapretManagedVpnState {
     $running = Get-ManagedVpnRecord
     $state = [pscustomobject]@{
         Running = $null -ne $running
+        NeedsReconnect = $false
+        ProbeSession = ''
         ProfileId = $null
         ServerId = $null
         ServerName = $null
@@ -349,7 +351,9 @@ function Get-ZapretManagedVpnState {
         $state.ServerName = [string]$running.Record.ServerName
         $state.EngineName = if ($running.Core -eq 'Xray') { 'Xray' } else { 'sing-box' }
         $state.EngineVersion = [string]$running.Record.EngineVersion
-        if ($running.Record.PSObject.Properties['Uplink']) {
+        $state.NeedsReconnect = -not $running.Record.PSObject.Properties['Uplink']
+        if (-not $state.NeedsReconnect) {
+            $state.ProbeSession = [string]$running.Record.Uplink.Creation
             $state.EngineName = if ($running.Record.Uplink.Core -ceq 'Xray') { 'Xray' } else { 'sing-box' }
             $state.EngineVersion = [string]$running.Record.Uplink.Version
         }
@@ -903,10 +907,7 @@ function Switch-ManagedVpnUplink {
             Set-VpnEngineJson (Join-Path $Root 'connection.json') $record
             $journaled = $true
             try { $null = Measure-VpnUplink $Root $candidate }
-            catch {
-                try { $null = Measure-VpnUplink $Root $candidate 'https://www.gstatic.com/generate_204' }
-                catch { throw 'Новый VPN-сервер не ответил на проверку HTTPS.' }
-            }
+            catch { throw 'Не удалось проверить новый VPN-сервер по HTTPS.' }
             Set-VpnSelectedSlot $process $control $slot
         } catch {
             $reason = $_.Exception.Message

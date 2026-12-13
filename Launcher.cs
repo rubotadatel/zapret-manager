@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.0.1.0")]
+[assembly: AssemblyFileVersion("3.0.1.0")]
 
 internal static partial class Launcher
 {

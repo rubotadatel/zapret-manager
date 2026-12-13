@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '3.0.0',
+    [version]$AppVersion = '3.0.1',
     [string]$ManagerExecutable,
     [object]$AdminSession,
     [object]$UpdateController,
@@ -248,7 +248,8 @@ function Get-VpnLatencyLabel {
             else { '{0} мс' -f $Latency.Milliseconds }
         }
         'Timeout' { 'тайм-аут' }
-        'Unreachable' { 'нет ответа через VPN' }
+        'Unreachable' { 'сбой проверки HTTPS' }
+        'ProbeError' { 'ошибка замера' }
         'Unsupported' { 'проверка недоступна' }
     }
 }
@@ -335,7 +336,7 @@ function Set-VpnButtons {
     if (-not $serverList -and $profile -and $script:vpnLatencies.ContainsKey($profile.Id)) {
         $latencyText = Get-VpnLatencyLabel ($script:vpnLatencies[$profile.Id] | Select-Object -First 1)
     }
-    $script:controls.VpnLatencyText.Text = if ($latencyText) { "Ответ сайта через VPN · $latencyText" } else { '' }
+    $script:controls.VpnLatencyText.Text = if ($latencyText) { "Последняя ручная проверка · $latencyText" } else { '' }
     $script:controls.VpnLatencyText.Visibility = if ($latencyText) { 'Visible' } else { 'Collapsed' }
 }
 
@@ -590,11 +591,11 @@ function Close-LiveVpnProbe {
 }
 
 function Show-LiveVpnReading {
-    param([string]$Reading)
+    param([string]$Reading, [string]$Hint)
     foreach ($control in $script:controls.HomeVpnPing, $script:controls.LiveVpnPing) {
         $control.Visibility = if ($Reading) { 'Visible' } else { 'Collapsed' }
         $control.Text = $Reading
-        $control.ToolTip = if ($Reading) {
+        $control.ToolTip = if ($Hint) { $Hint } elseif ($Reading) {
             'Время ответа HTTPS через активный сервер. Проверено в ' + (Get-Date -Format 'HH:mm:ss')
         } else { $null }
     }
@@ -602,27 +603,41 @@ function Show-LiveVpnReading {
 
 function Update-LiveVpnProbe {
     $now = [datetime]::UtcNow
+    $legacy = [bool](Get-PropertyValue $script:managedVpn 'NeedsReconnect')
     $key = if ($script:pingSeconds -and (Get-PropertyValue $script:managedVpn 'Running')) {
-        "$($script:managedVpn.ProfileId)/$($script:managedVpn.ServerId)"
+        $session = Get-PropertyValue $script:managedVpn 'ProbeSession'
+        "$($script:managedVpn.ProfileId)/$($script:managedVpn.ServerId)/$session/$legacy"
     }
     if ($key -cne $script:liveTarget) {
         $script:liveTarget = $key
         $script:nextLivePing = $now
         if ($script:liveProbe) { $script:liveProbe.Obsolete = $true }
-        Show-LiveVpnReading ''
+        if ($key -and $legacy) {
+            Show-LiveVpnReading 'Для замера переподключите VPN' 'Соединение запущено в старой версии. Один раз отключите и включите VPN в менеджере. Во время переподключения трафик может пойти напрямую.'
+        } else { Show-LiveVpnReading '' }
     }
     if ($script:liveProbe) {
         $probe = $script:liveProbe
         if (-not $probe.Handle.IsCompleted) { return }
+        $hint = ''
         try {
             $elapsed = $probe.Shell.EndInvoke($probe.Handle)
-            if ($probe.Shell.HadErrors -or $elapsed.Count -ne 1) { throw 'Missing latency result' }
+            if ($probe.Shell.Streams.Error.Count) { throw $probe.Shell.Streams.Error[0].Exception }
+            if ($probe.Shell.HadErrors -or $elapsed.Count -ne 1 -or [int]$elapsed[0] -lt 1) { throw 'Missing latency result' }
             $label = 'HTTPS · ' + ([int]$elapsed[0]).ToString() + ' мс'
-        } catch { $label = 'HTTPS · нет ответа' }
-        finally { Close-LiveVpnProbe }
-        if (-not $probe.Obsolete -and $key -and $key -ceq $probe.Target) { Show-LiveVpnReading $label }
+        } catch {
+            $reason = $_.Exception.GetBaseException()
+            if ($reason.GetType().FullName -eq 'ZapretManager.VpnEndpointException') {
+                $label = if ($reason.TimedOut) { 'HTTPS · тайм-аут' } else { 'HTTPS · сбой проверки' }
+                $hint = 'Через VPN не удалось получить ожидаемый ответ от Cloudflare и Google. Другие сайты могут работать.'
+            } else {
+                $label = 'Замер недоступен'
+                $hint = 'Не удалось выполнить замер в приложении. Менеджер повторит попытку автоматически.'
+            }
+        } finally { Close-LiveVpnProbe }
+        if (-not $probe.Obsolete -and $key -and $key -ceq $probe.Target) { Show-LiveVpnReading $label $hint }
     }
-    if (-not $key -or $now -lt $script:nextLivePing -or (Get-PropertyValue $script:run 'Action') -in 'VpnConnect','VpnDisconnect') { return }
+    if (-not $key -or $legacy -or $now -lt $script:nextLivePing -or (Get-PropertyValue $script:run 'Action') -in 'VpnConnect','VpnDisconnect') { return }
     $script:nextLivePing = $now.AddSeconds($script:pingSeconds)
     $shell = [PowerShell]::Create()
     try {
@@ -632,7 +647,7 @@ function Update-LiveVpnProbe {
         $script:liveProbe = [pscustomobject]@{ Shell=$shell; Handle=$handle; Target=$key; Obsolete=$false }
     } catch {
         $shell.Dispose()
-        Show-LiveVpnReading 'HTTPS · недоступно'
+        Show-LiveVpnReading 'Замер недоступен' 'Не удалось запустить фоновую проверку. Менеджер повторит попытку автоматически.'
     }
 }
 
@@ -655,6 +670,9 @@ function Update-ManagedVpnStatus {
             $server = [string](Get-PropertyValue $script:managedVpn 'ServerName')
             $details.Text = if ($server) { "Сервер: $server" } else { 'Туннель работает.' }
             if ($engineDetails) { $details.Text += " · $engineDetails" }
+            if (Get-PropertyValue $script:managedVpn 'NeedsReconnect') {
+                $details.Text += [Environment]::NewLine + 'VPN запущен в старой версии. Для замера задержки и смены сервера один раз отключите и снова подключите VPN.'
+            }
         } else {
             $status.Text = 'Отключён'
             $details.Text = if ($engineDetails) { $engineDetails } else { 'Движок sing-box или Xray выбирается по профилю.' }

@@ -17,6 +17,13 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace ZapretManager {
+    // Do not mistake local startup, owner or SOCKS authentication failures
+    // for an unavailable HTTPS target. Never echo proxy credentials to the UI.
+    public sealed class VpnEndpointException : IOException {
+        public readonly bool TimedOut;
+        public VpnEndpointException(bool timedOut) : base("VPN HTTPS probe failed.") { TimedOut = timedOut; }
+    }
+
     public static class VpnUrlTransport {
         private const int IPv4 = 2, OwnerPidAll = 5, BufferTooSmall = 122;
         private const int Listening = 2, Established = 5, RowSize = 24;
@@ -206,7 +213,26 @@ namespace ZapretManager {
             }
         }
 
+        private static Task StartTls(SslStream tls, string host) {
+            // .NET Framework hosts without a target-framework declaration may
+            // reject None synchronously before writing the first TLS packet.
+            try { return tls.AuthenticateAsClientAsync(host, null, SslProtocols.None, false); }
+            catch (ArgumentException) {
+                return tls.AuthenticateAsClientAsync(host, null, SslProtocols.Tls12, false);
+            }
+        }
+
         public static double Measure(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
+            try { return MeasureSite(core, port, user, password, target, startupMs, timeoutMs); }
+            catch (VpnEndpointException) {
+                // Retry only the standard target. Start a fresh authenticated
+                // SOCKS connection via the same core and restart the timer.
+                if (target.AbsoluteUri != "https://cp.cloudflare.com/generate_204") throw;
+                return MeasureSite(core, port, user, password, new Uri("https://www.gstatic.com/generate_204"), startupMs, timeoutMs);
+            }
+        }
+
+        private static double MeasureSite(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
             var startup = Stopwatch.StartNew();
             WaitForOwner(core, port, 0, startup, startupMs);
             using (var client = new TcpClient(AddressFamily.InterNetwork)) {
@@ -216,14 +242,24 @@ namespace ZapretManager {
                 using (var stream = client.GetStream()) {
                     var deadline = Stopwatch.StartNew();
                     AuthenticateProxy(stream, user, password, deadline, timeoutMs);
-                    var measured = Stopwatch.StartNew();
-                    ConnectProxy(stream, target, deadline, timeoutMs);
-                    using (var tls = new SslStream(stream, false)) {
-                        Wait(tls.AuthenticateAsClientAsync(target.IdnHost, null, SslProtocols.None, false), deadline, timeoutMs);
-                        string request = "GET " + target.PathAndQuery + " HTTP/1.1\r\nHost: " + target.Authority +
-                            "\r\nUser-Agent: ZapretManager\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
-                        Write(tls, Encoding.ASCII.GetBytes(request), deadline, timeoutMs);
-                        return ReadHttpResponse(tls, deadline, timeoutMs, measured);
+                    try {
+                        var measured = Stopwatch.StartNew();
+                        ConnectProxy(stream, target, deadline, timeoutMs);
+                        using (var tls = new SslStream(stream, false)) {
+                            Wait(StartTls(tls, target.IdnHost), deadline, timeoutMs);
+                            string request = "GET " + target.PathAndQuery + " HTTP/1.1\r\nHost: " + target.Authority +
+                                "\r\nUser-Agent: ZapretManager\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+                            Write(tls, Encoding.ASCII.GetBytes(request), deadline, timeoutMs);
+                            return ReadHttpResponse(tls, deadline, timeoutMs, measured);
+                        }
+                    } catch (Exception error) {
+                        var cause = error.GetBaseException();
+                        var socket = cause as SocketException;
+                        if (cause is TimeoutException || (socket != null && socket.SocketErrorCode == SocketError.TimedOut))
+                            throw new VpnEndpointException(true);
+                        if (cause is IOException || cause is AuthenticationException || socket != null)
+                            throw new VpnEndpointException(false);
+                        throw;
                     }
                 }
             }
@@ -275,7 +311,7 @@ function Measure-ZapretVpnUrlLatency {
         $status = 'Unsupported'
         try {
             if ($null -eq $Outbound) { throw 'Empty outbound.' }
-            $status = 'Unreachable'
+            $status = 'ProbeError'
             $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
             $reservation.ExclusiveAddressUse = $true
             $reservation.Start()
@@ -293,7 +329,7 @@ function Measure-ZapretVpnUrlLatency {
             $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
             if ($bytes.Length -gt 512KB) { throw 'The VPN probe configuration is too large.' }
 
-            $status = 'Unreachable'
+            $status = 'ProbeError'
             $start = [Diagnostics.ProcessStartInfo]::new()
             $start.FileName = $binary
             $start.WorkingDirectory = [IO.Path]::GetDirectoryName($binary)
@@ -322,8 +358,8 @@ function Measure-ZapretVpnUrlLatency {
             $status = 'Connected'
         } catch {
             $reason = $_.Exception.GetBaseException()
-            if ($reason -is [TimeoutException] -or ($reason -is [Net.Sockets.SocketException] -and $reason.SocketErrorCode -eq 'TimedOut')) {
-                $status = 'Timeout'
+            if ($reason -is [ZapretManager.VpnEndpointException]) {
+                $status = if ($reason.TimedOut) { 'Timeout' } else { 'Unreachable' }
             }
         } finally {
             if ($null -ne $reservation) { $reservation.Stop() }
@@ -383,7 +419,7 @@ function Measure-ZapretVpnUrlLatency {
             [pscustomobject]@{
                 Id = $record.Id
                 Milliseconds = if ($measurement) { $measurement.Milliseconds } else { $null }
-                Status = if ($measurement) { $measurement.Status } else { 'Unreachable' }
+                Status = if ($measurement) { $measurement.Status } else { 'ProbeError' }
             }
         }
     } finally {

@@ -663,12 +663,12 @@
                                             <RowDefinition Height="Auto" SharedSizeGroup="HomeCardActions"/>
                                         </Grid.RowDefinitions>
                                         <StackPanel VerticalAlignment="Top" Margin="0,0,0,12">
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <WrapPanel Margin="0,0,0,4">
                                                 <Ellipse x:Name="HomeVpnDot" Width="8" Height="8" Fill="#B9C9DD" Margin="0,1,7,0"/>
                                                 <TextBlock x:Name="HomeVpnState" Foreground="#D2E6EE" Text="Отключён"
                                                            AutomationProperties.LiveSetting="Polite"/>
                                                 <TextBlock x:Name="HomeVpnPing" Margin="10,0,0,0" FontWeight="SemiBold" Foreground="#75E3C1" Visibility="Collapsed"/>
-                                            </StackPanel>
+                                            </WrapPanel>
                                             <TextBlock Text="VPN" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
                                             <TextBlock x:Name="HomeVpnProfile" Text="Профиль не выбран" Foreground="#D3E2F0"
                                                        FontSize="13" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"
@@ -1365,7 +1365,7 @@
                                 <StackPanel Margin="0,0,14,0">
                                     <TextBlock Text="Встроенный VPN" Style="{StaticResource PanelHeading}"/>
                                     <TextBlock x:Name="LiveVpnPing" Visibility="Collapsed" Style="{StaticResource Muted}" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                    <TextBlock x:Name="ManagedVpnDetails" Style="{StaticResource Muted}" Text="Выберите VPN-профиль." Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="ManagedVpnDetails" TextWrapping="Wrap" Style="{StaticResource Muted}" Text="Выберите VPN-профиль." Margin="0,4,0,0"/>
                                     <TextBlock x:Name="ExternalVpnDetails" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                                Margin="0,4,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
@@ -1492,7 +1492,7 @@
                                                     IsEnabled="False" Margin="0,0,6,5"/>
                                             <Button x:Name="VpnPingButton" Content="Проверить через VPN" Style="{StaticResource ActionButton}"
                                                     IsEnabled="False" Margin="0,0,6,5"
-                                                    ToolTip="Измерить время ответа HTTPS от cp.cloudflare.com через каждый VPN-сервер"/>
+                                                    ToolTip="Проверить HTTPS через каждый сервер. Сначала Cloudflare, при сбое Google."/>
                                             <Button x:Name="VpnConnectFastestButton" Content="Подключить самый быстрый" Style="{StaticResource PrimaryButton}"
                                                     Visibility="Collapsed" IsEnabled="False" Padding="12,8" Margin="0,0,6,5"
                                                     ToolTipService.ShowOnDisabled="True"/>
@@ -1642,7 +1642,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как выбрать самый быстрый сервер и что означают миллисекунды?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="«Проверить через VPN» запрашивает тестовую страницу Cloudflare через каждый сервер и сортирует список по времени до первого байта ответа. Нажмите «Подключить самый быстрый», в том числе при уже подключённом VPN. В карточке VPN время ответа активного сервера обновляется отдельно, по умолчанию раз в 15 секунд."
+                                    <TextBlock Text="«Проверить через VPN» запрашивает страницу Cloudflare через каждый сервер. При сбое менеджер повторяет проверку через Google и учитывает время успешной попытки до первого байта ответа. Если оба сайта недоступны, другие сайты всё равно могут работать. Нажмите «Подключить самый быстрый», в том числе при уже подключённом VPN. В карточке VPN время ответа активного сервера обновляется отдельно, по умолчанию раз в 15 секунд."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                             </StackPanel>

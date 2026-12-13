@@ -128,12 +128,41 @@ $fake = Join-Path $dir 'ZapretManager.VpnEngine.psm1'
 try {
     $appDirectory = $dir
     [IO.File]::WriteAllText($fake,'function Measure-ZapretActiveVpnLatency { 43 }')
+    $script:managedVpn | Add-Member NoteProperty NeedsReconnect $true
+    $script:managedVpn | Add-Member NoteProperty ProbeSession ''
     $ui.LivePingInterval.SelectedValue = '30'
     Dispatch-Layout
+    Update-LiveVpnProbe
+    Check (-not $script:liveProbe -and $ui.HomeVpnPing.Text -like '*переподключите VPN*' -and
+        $ui.LiveVpnPing.ToolTip -like '*старой версии*') 'A legacy session must explain how to enable measurement without making requests'
+    $script:managedVpn.NeedsReconnect = $false
+    $script:managedVpn.ProbeSession = 'current'
+    Update-LiveVpnProbe
     Check ($script:liveProbe -and (Get-ManagerSettings).Interval -eq 30) 'Live probe did not start'
     Check ($script:liveProbe.Handle.AsyncWaitHandle.WaitOne(5000)) 'Live probe timeout'
     Update-LiveVpnProbe
     Check ($ui.HomeVpnPing.Text -like '*43 мс' -and $ui.LiveVpnPing.Text -eq $ui.HomeVpnPing.Text -and -not $script:liveProbe) 'Missing result or extra probe'
+    Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'ZapretManager.VpnUrlLatency.psm1') -ErrorAction Stop
+    Initialize-VpnUrlTransport
+    foreach ($case in @(
+        @{ Code='throw [InvalidOperationException]::new("private data")'; Label='Замер недоступен' }
+        @{ Code='throw [ZapretManager.VpnEndpointException]::new($true)'; Label='HTTPS · тайм-аут' }
+        @{ Code='throw [ZapretManager.VpnEndpointException]::new($false)'; Label='HTTPS · сбой проверки' }
+    )) {
+        [IO.File]::WriteAllText($fake,('function Measure-ZapretActiveVpnLatency { ' + $case.Code + ' }'))
+        $script:nextLivePing = [datetime]::MinValue
+        Update-LiveVpnProbe
+        Check ($script:liveProbe.Handle.AsyncWaitHandle.WaitOne(5000)) 'Error probe timeout'
+        Update-LiveVpnProbe
+        Check ($ui.HomeVpnPing.Text -ceq $case.Label -and $ui.LiveVpnPing.ToolTip -notlike '*private data*') ("Incorrect measurement status: " + $ui.HomeVpnPing.Text)
+    }
+    [IO.File]::WriteAllText($fake,'function Measure-ZapretActiveVpnLatency { 54 }')
+    $script:managedVpn.ProbeSession = 'restarted'
+    Update-LiveVpnProbe
+    Check ($script:liveProbe -and $ui.HomeVpnPing.Visibility -eq 'Collapsed') 'Reconnecting to the same server did not invalidate its previous measurement'
+    Check ($script:liveProbe.Handle.AsyncWaitHandle.WaitOne(5000)) 'Recovery probe timeout'
+    Update-LiveVpnProbe
+    Check ($ui.HomeVpnPing.Text -like '*54 мс') 'Probe did not recover'
     $script:managedVpn.ServerId='2'*64
     Update-LiveVpnProbe
     Check ($script:liveProbe -and $ui.HomeVpnPing.Visibility -eq 'Collapsed') 'Old server measurement visible'
@@ -142,7 +171,7 @@ try {
     if ($script:liveProbe) { $null = $script:liveProbe.Handle.AsyncWaitHandle.WaitOne(5000) }
     Update-LiveVpnProbe
     Check ((Get-ManagerSettings).Interval -eq 0 -and -not $script:liveProbe -and $ui.HomeVpnPing.Visibility -eq 'Collapsed') 'Disabled probe still active'
-    'PASS: live probe scheduling, interval preferences, stale results and disable.'
+    'PASS: legacy hint, local and network errors, recovery, interval preferences, stale results and disable.'
 } finally {
     Close-LiveVpnProbe
     [IO.File]::Delete($fake)
