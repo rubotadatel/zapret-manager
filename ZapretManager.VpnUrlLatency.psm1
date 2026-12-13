@@ -1,4 +1,4 @@
-Set-StrictMode -Version 2.0
+﻿Set-StrictMode -Version 2.0
 
 function Initialize-VpnUrlTransport {
     if ('ZapretManager.VpnUrlTransport' -as [type]) { return }
@@ -75,7 +75,13 @@ namespace ZapretManager {
 
         private static void WaitForOwner(Process core, int port, int peerPort, Stopwatch deadline, int budget) {
             while (true) {
-                if (core.HasExited) throw new IOException("The VPN core stopped.");
+                try {
+                    if (core.HasExited) throw new IOException("The VPN core stopped.");
+                } catch (System.ComponentModel.Win32Exception error) {
+                    // A standard user can enumerate the sockets of an elevated
+                    // helper even when Windows denies opening a wait handle.
+                    if (error.NativeErrorCode != 5) throw;
+                }
                 int owner = FindOwner(port, peerPort);
                 if (owner == core.Id) return;
                 if (owner != 0) throw new IOException("The loopback connection belongs to another process.");
@@ -161,6 +167,43 @@ namespace ZapretManager {
                 throw new IOException("The HTTPS endpoint did not return status 204.");
             }
             throw new IOException("The HTTPS response headers are incomplete.");
+        }
+
+        public static void VerifyListener(Process core, int port, int timeoutMs) {
+            WaitForOwner(core, port, 0, Stopwatch.StartNew(), timeoutMs);
+        }
+
+        // The OS may reuse a local port between requests. Authenticate the actual
+        // accepted socket by PID before sending the controller's bearer token.
+        public static string Selector(Process core, int port, string token, string slot) {
+            const int timeoutMs = 3500;
+            var deadline = Stopwatch.StartNew();
+            WaitForOwner(core, port, 0, deadline, timeoutMs);
+            using (var client = new TcpClient(AddressFamily.InterNetwork)) {
+                Wait(client.ConnectAsync(IPAddress.Loopback, port), deadline, timeoutMs);
+                WaitForOwner(core, port, ((IPEndPoint)client.Client.LocalEndPoint).Port, deadline, timeoutMs);
+                using (var stream = client.GetStream()) {
+                    string body = String.IsNullOrEmpty(slot) ? "" : "{\"name\":\"" + slot + "\"}";
+                    string method = body.Length == 0 ? "GET" : "PUT";
+                    string request = method + " /proxies/vpn HTTP/1.0\r\nHost: 127.0.0.1:" + port +
+                        "\r\nAuthorization: Bearer " + token +
+                        "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\n\r\n" + body;
+                    Write(stream, Encoding.ASCII.GetBytes(request), deadline, timeoutMs);
+                    var bytes = new byte[16384];
+                    int length = 0;
+                    while (length < bytes.Length) {
+                        Task<int> next = stream.ReadAsync(bytes, length, bytes.Length - length);
+                        Wait(next, deadline, timeoutMs);
+                        if (next.Result == 0) break;
+                        length += next.Result;
+                    }
+                    string response = Encoding.UTF8.GetString(bytes, 0, length);
+                    int offset = response.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (offset < 0 || !Regex.IsMatch(response, @"^HTTP/1\.[01] 20[04] "))
+                        throw new IOException("The VPN selector rejected the request.");
+                    return response.Substring(offset + 4);
+                }
+            }
         }
 
         public static double Measure(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
@@ -349,4 +392,4 @@ function Measure-ZapretVpnUrlLatency {
     }
 }
 
-Export-ModuleMember -Function Measure-ZapretVpnUrlLatency
+Export-ModuleMember -Function Measure-ZapretVpnUrlLatency, Initialize-VpnUrlTransport

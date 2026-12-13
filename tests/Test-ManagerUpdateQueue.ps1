@@ -5,7 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $layout = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText((Join-Path $root 'MainWindow.xaml')))
 $script:controls = @{}
 foreach ($name in 'InstallAppUpdateButton','CheckAppUpdateButton','AppUpdateStatus','AppUpdateDigest','AppReleaseButton',
-    'AppUpdateNotice','AutoInstallZapretUpdate','AutoInstallTgUpdate','AutoInstallAppUpdate','UpdatesSummary') {
+    'AppUpdateNotice','AutoInstallZapret2Update','AutoInstallTgUpdate','AutoInstallAppUpdate','UpdatesSummary') {
     $script:controls[$name] = $layout.FindName($name)
 }
 $tokens = $errors = $null
@@ -22,7 +22,7 @@ foreach ($node in $ast.EndBlock.Statements) {
     }
 }
 
-$script:autoUpdateControls = @{ Manager=$controls.AutoInstallAppUpdate; Zapret=$controls.AutoInstallZapretUpdate; TgWsProxy=$controls.AutoInstallTgUpdate }
+$script:autoUpdateControls = @{ Manager=$controls.AutoInstallAppUpdate; Zapret2=$controls.AutoInstallZapret2Update; TgWsProxy=$controls.AutoInstallTgUpdate }
 $AdminSession = [pscustomobject]@{ IsConnected=$true }
 $SkipAutomaticManagerUpdate = $false
 $script:appUpdateRun = $script:appUpdateInstallTask = $script:run = $null
@@ -30,10 +30,10 @@ $script:startupComponentCheckPending = $script:manualAppInstallPending = $script
 $script:pendingComponentUpdates = @{}
 $script:releases = @{}
 $packages = [pscustomobject]@{
-    Zapret = [pscustomobject]@{Installed=$true; Version='1.0.0'}
+    Zapret2 = [pscustomobject]@{Installed=$true; Version='1.0.0'}
     TgWsProxy = [pscustomobject]@{Installed=$true; Version='1.0.0'}
 }
-$script:components = [pscustomobject]@{ Packages=$packages; Zapret=$packages.Zapret; TgWsProxy=$packages.TgWsProxy }
+$script:components = [pscustomobject]@{ Packages=$packages; Zapret=$packages.Zapret2; TgWsProxy=$packages.TgWsProxy }
 $script:testActions = @()
 $script:page = 'Updates'
 $managerOffer = [pscustomobject]@{ Version='2.1.1'; Sha256=('b' * 64); Size=1024; Available=$true }
@@ -67,10 +67,10 @@ function Start-ManagerAction {
     if ($script:run) { throw 'Overlapping component operations.' }
     $script:started.Add($Action)
     $result = [IO.Path]::GetTempFileName()
-    $summary = @{ Success = ($Action -ne 'AutoUpdateZapret'); Error = ''; Message = 'Fixture' }
+    $summary = @{ Success = ($Action -ne 'AutoUpdateZapret2'); Error = ''; Message = 'Fixture' }
     if ($Action -eq 'CheckUpdates') {
-        $summary.Releases = @(foreach ($product in 'Zapret','TgWsProxy') {
-            @{Product=$product; InstallSupported=$true; UpdateAvailable=$true; OnlineChecked=$true; AutoUpdateSupported=$true; Version='1.1.0'; Tag='v1.1.0'}
+        $summary.Releases = @(foreach ($product in 'Zapret2','TgWsProxy') {
+            @{Product=$product; InstallSupported=$true; UpdateAvailable=$true; OnlineChecked=$true; AutoUpdateSupported=$true; Version='2.1.0'; Tag='v2.1.0'}
         })
     } elseif (-not $summary.Success) { $summary.Error = 'fixture component failure' }
     [IO.File]::WriteAllText($result, (ConvertTo-Json $summary -Depth 4))
@@ -90,11 +90,11 @@ try {
     foreach ($setting in $autoUpdateControls.Values) { $setting.IsChecked=$true }
     $startupComponentCheckPending=$true
     Show-AppUpdate ([pscustomobject]@{Success=$true; AppUpdate=$managerOffer}) -Startup
-    foreach ($stage in 'CheckUpdates','AutoUpdateZapret','AutoUpdateTgWsProxy') {
+    foreach ($stage in 'CheckUpdates','AutoUpdateZapret2','AutoUpdateTgWsProxy') {
         Invoke-PendingAutomaticUpdates
         if ($UpdateController.Attempts -or -not $run -or $run.Action -cne $stage) { throw "Unexpected order at $stage." }
         Receive-ManagerAction
-        if ($stage -eq 'AutoUpdateZapret' -and $script:lastStatus -notlike '*fixture component failure*') { throw 'Component error lost.' }
+        if ($stage -eq 'AutoUpdateZapret2' -and $script:lastStatus -notlike '*fixture component failure*') { throw 'Component error lost.' }
     }
     Invoke-PendingAutomaticUpdates
     Receive-AppUpdateInstall

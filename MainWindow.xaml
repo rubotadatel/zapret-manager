@@ -3,12 +3,134 @@
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Zapret Manager" Width="1140" Height="780" MinWidth="930" MinHeight="650"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" SnapsToDevicePixels="True"
-        FontFamily="Segoe UI" FontSize="13" Foreground="#15223A" Background="#F1F4F8">
+        FontFamily="Segoe UI" FontSize="13" Foreground="{DynamicResource ManagerText}" Background="{DynamicResource ManagerPage}">
     <Window.Resources>
+        <SolidColorBrush x:Key="ManagerPage" Color="#F1F4F8"/>
+        <SolidColorBrush x:Key="ManagerSurface" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="ManagerText" Color="#15223A"/>
+        <SolidColorBrush x:Key="ManagerMuted" Color="#526580"/>
+        <SolidColorBrush x:Key="ManagerLine" Color="#DCE4F0"/>
+        <SolidColorBrush x:Key="ManagerInput" Color="#F5F8FC"/>
+        <SolidColorBrush x:Key="ManagerFocus" Color="#E3EDFF"/>
+        <SolidColorBrush x:Key="ManagerLink" Color="#1C4CA6"/>
+        <SolidColorBrush x:Key="ManagerDanger" Color="#9C2D47"/>
+        <SolidColorBrush x:Key="ManagerSuccess" Color="#417158"/>
+        <Style TargetType="Label">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+        </Style>
+        <Style TargetType="Expander">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+        </Style>
+        <Style TargetType="ListBox">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="RowBackground" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="AlternatingRowBackground" Value="{DynamicResource ManagerInput}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="{DynamicResource ManagerInput}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="PickerFace" Focusable="False" ClickMode="Press"
+                                          Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}" CornerRadius="5">
+                                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"
+                                                  Stroke="{DynamicResource ManagerMuted}" StrokeThickness="1.5" Data="M0,0 L4,4 L8,0"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <Border Margin="0,0,23,0" Padding="{TemplateBinding Padding}" ClipToBounds="True" IsHitTestVisible="False">
+                                <ContentPresenter VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
+                            </Border>
+                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+                                <Border Background="{DynamicResource ManagerSurface}" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="1"
+                                        MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" CornerRadius="5" Padding="3">
+                                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="PickerFace" Property="BorderBrush" Value="#5489F2"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PickerFace" Property="BorderBrush" Value="#5489F2"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".58"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="ItemFace" Background="{DynamicResource ManagerSurface}" Padding="{TemplateBinding Padding}" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemFace" Property="Background" Value="{DynamicResource ManagerFocus}"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemFace" Property="Background" Value="{DynamicResource ManagerInput}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="ItemFace" Background="{DynamicResource ManagerSurface}" Padding="{TemplateBinding Padding}" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemFace" Property="Background" Value="{DynamicResource ManagerFocus}"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemFace" Property="Background" Value="{DynamicResource ManagerInput}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="Button" x:Key="ActionButton">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="Foreground" Value="#20324E"/>
-            <Setter Property="BorderBrush" Value="#C8D3E2"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="14,8"/>
             <Setter Property="MinHeight" Value="38"/>
@@ -48,11 +170,11 @@
             <Setter Property="Foreground" Value="White"/>
         </Style>
         <Style TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="#F4F7FB"/>
-            <Setter Property="Foreground" Value="#41526C"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerInput}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerMuted}"/>
             <Setter Property="Padding" Value="12,8"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="BorderBrush" Value="#DCE4F0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
         </Style>
         <Style TargetType="DataGridCell">
@@ -62,7 +184,7 @@
             <Style.Triggers>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="Transparent"/>
-                    <Setter Property="Foreground" Value="#18243A"/>
+                    <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
                 </Trigger>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
                     <Setter Property="BorderThickness" Value="1"/>
@@ -71,13 +193,14 @@
             </Style.Triggers>
         </Style>
         <Style TargetType="DataGridRow">
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
             <Setter Property="MinHeight" Value="40"/>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#F1F6FE"/>
+                    <Setter Property="Background" Value="{DynamicResource ManagerInput}"/>
                 </Trigger>
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="#E3EDFF"/>
+                    <Setter Property="Background" Value="{DynamicResource ManagerFocus}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -177,7 +300,7 @@
             <Setter Property="Padding" Value="12,5"/>
         </Style>
         <Style TargetType="Button" x:Key="DangerButton" BasedOn="{StaticResource ActionButton}">
-            <Setter Property="Foreground" Value="#9C2D47"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerDanger}"/>
             <Setter Property="BorderBrush" Value="#E5BFC9"/>
         </Style>
         <Style TargetType="RadioButton" x:Key="Navigation">
@@ -195,12 +318,12 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#1C2B45"/>
+                                <Setter TargetName="Face" Property="Background" Value="#1B314C"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Face" Property="Background" Value="#253D58"/>
                                 <Setter TargetName="Face" Property="BorderBrush" Value="#365679"/>
-                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="Foreground" Value="White"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Face" Property="BorderBrush" Value="#76CFE8"/>
@@ -210,9 +333,36 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="ThemeChoice" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Frame" CornerRadius="7" BorderThickness="1" Padding="13,9"
+                                Background="{DynamicResource ManagerInput}" BorderBrush="{DynamicResource ManagerLine}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="{TemplateBinding Tag}" VerticalAlignment="Center" FontSize="16" Margin="0,0,9,0"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource ManagerFocus}"/>
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="#5387E6"/>
+                                <Setter Property="Foreground" Value="{DynamicResource ManagerLink}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#5387E6"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource ManagerLink}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="Panel" TargetType="Border">
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#DCE4EF"/>
+            <Setter Property="Background" Value="{DynamicResource ManagerSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="20"/>
@@ -224,7 +374,7 @@
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="SiteName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="SiteAddress" FontSize="11" Foreground="#627189" TextTrimming="CharacterEllipsis" Margin="0,2,4,0"/>
+                            <TextBlock x:Name="SiteAddress" FontSize="11" Foreground="{DynamicResource ManagerMuted}" TextTrimming="CharacterEllipsis" Margin="0,2,4,0"/>
                         </StackPanel>
                         <Button Grid.Column="1" x:Name="RemoveSite" Visibility="Collapsed" ToolTip="Удалить сайт"
                                 AutomationProperties.Name="Удалить сайт" Style="{StaticResource ActionButton}"
@@ -233,28 +383,28 @@
                         </Button>
                     </Grid>
                     <Grid Margin="0,9,0,4">
-                        <TextBlock x:Name="SiteReading" Text="Ожидание" FontSize="17" FontWeight="SemiBold" Foreground="#536580"/>
-                        <TextBlock x:Name="SiteChecked" FontSize="11" Foreground="#627189" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="SiteReading" Text="Ожидание" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource ManagerMuted}"/>
+                        <TextBlock x:Name="SiteChecked" FontSize="11" Foreground="{DynamicResource ManagerMuted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                     </Grid>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="49"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="ScaleTop" FontSize="10" Foreground="#627189" VerticalAlignment="Top"/>
-                        <TextBlock Text="0 мс" FontSize="10" Foreground="#627189" VerticalAlignment="Bottom"/>
+                        <TextBlock x:Name="ScaleTop" FontSize="10" Foreground="{DynamicResource ManagerMuted}" VerticalAlignment="Top"/>
+                        <TextBlock Text="0 мс" FontSize="10" Foreground="{DynamicResource ManagerMuted}" VerticalAlignment="Bottom"/>
                         <Viewbox Grid.Column="1" Stretch="Fill" Height="62" ClipToBounds="True">
                             <Canvas Width="300" Height="62">
-                                <Path Stroke="#E0E7F0" StrokeThickness="1"
+                                <Path Stroke="{DynamicResource ManagerLine}" StrokeThickness="1"
                                       Data="M 2,5 H 298 M 2,31 H 298 M 2,57 H 298 M 2,5 V 57 M 150,5 V 57 M 298,5 V 57"/>
-                                <Path x:Name="ResponseLine" Stroke="#2868BC" StrokeThickness="2"
+                                <Path x:Name="ResponseLine" Stroke="{DynamicResource ManagerLink}" StrokeThickness="2"
                                       StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                <Path x:Name="ResponsePoints" Fill="#2868BC"/>
-                                <Path x:Name="ErrorMarks" Stroke="#BD473D" StrokeThickness="1.6"/>
+                                <Path x:Name="ResponsePoints" Fill="{DynamicResource ManagerLink}"/>
+                                <Path x:Name="ErrorMarks" Stroke="{DynamicResource ManagerDanger}" StrokeThickness="1.6"/>
                             </Canvas>
                         </Viewbox>
                     </Grid>
                     <Grid Margin="48,0,0,0">
-                        <TextBlock Text="−30 мин" FontSize="10" Foreground="#627189"/>
-                        <TextBlock Text="−15 мин" FontSize="10" Foreground="#627189" HorizontalAlignment="Center"/>
-                        <TextBlock Text="сейчас" FontSize="10" Foreground="#627189" HorizontalAlignment="Right"/>
+                        <TextBlock Text="−30 мин" FontSize="10" Foreground="{DynamicResource ManagerMuted}"/>
+                        <TextBlock Text="−15 мин" FontSize="10" Foreground="{DynamicResource ManagerMuted}" HorizontalAlignment="Center"/>
+                        <TextBlock Text="сейчас" FontSize="10" Foreground="{DynamicResource ManagerMuted}" HorizontalAlignment="Right"/>
                     </Grid>
                 </StackPanel>
             </Border>
@@ -292,7 +442,7 @@
             <Setter Property="FontSize" Value="21"/>
         </Style>
         <Style x:Key="Muted" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#576983"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerMuted}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="FaqAnswer" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
@@ -307,23 +457,23 @@
             <Setter Property="Margin" Value="3,0,10,0"/>
         </Style>
         <Style x:Key="Provider" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#172843"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
             <Setter Property="Height" Value="76"/>
             <Setter Property="Margin" Value="0,0,9,9"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Face" Background="#F5F8FC" BorderBrush="#DCE4EF"
+                        <Border x:Name="Face" Background="{DynamicResource ManagerInput}" BorderBrush="{DynamicResource ManagerLine}"
                                 BorderThickness="1" CornerRadius="8" Padding="12,10">
                             <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#EDF3FD"/>
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource ManagerInput}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#E7F0FF"/>
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource ManagerFocus}"/>
                                 <Setter TargetName="Face" Property="BorderBrush" Value="#6999E4"/>
                                 <Setter TargetName="Face" Property="BorderThickness" Value="2"/>
                             </Trigger>
@@ -339,7 +489,7 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Grid Background="#F1F4F8">
+    <Grid Background="{DynamicResource ManagerPage}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="182"/>
             <ColumnDefinition Width="*"/>
@@ -400,6 +550,12 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE968;"/>
                             <TextBlock Text="DNS"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="PreferencesNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="Настройки">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;"/>
+                            <TextBlock Text="Настройки"/>
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="FaqNav" GroupName="Navigation" Style="{StaticResource Navigation}" AutomationProperties.Name="FAQ">
@@ -511,6 +667,7 @@
                                                 <Ellipse x:Name="HomeVpnDot" Width="8" Height="8" Fill="#B9C9DD" Margin="0,1,7,0"/>
                                                 <TextBlock x:Name="HomeVpnState" Foreground="#D2E6EE" Text="Отключён"
                                                            AutomationProperties.LiveSetting="Polite"/>
+                                                <TextBlock x:Name="HomeVpnPing" Margin="10,0,0,0" FontWeight="SemiBold" Foreground="#75E3C1" Visibility="Collapsed"/>
                                             </StackPanel>
                                             <TextBlock Text="VPN" FontSize="33" FontWeight="SemiBold" Foreground="White"/>
                                             <TextBlock x:Name="HomeVpnProfile" Text="Профиль не выбран" Foreground="#D3E2F0"
@@ -519,6 +676,24 @@
                                             <TextBlock x:Name="HomeVpnServer" Foreground="#D3E2F0" FontSize="13"
                                                        Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
                                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                            <Grid x:Name="HomeLocationRow" Margin="0,10,0,0" Visibility="Collapsed">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox x:Name="HomeServerPicker" DisplayMemberPath="Name" Padding="8,4" MinHeight="34"
+                                                          ItemsSource="{Binding ItemsSource, ElementName=VpnServerPicker}"
+                                                          SelectedItem="{Binding SelectedItem, ElementName=VpnServerPicker, Mode=TwoWay}"
+                                                          IsEnabled="{Binding IsEnabled, ElementName=VpnServerPicker}"
+                                                          AutomationProperties.Name="Сервер VPN" MaxDropDownHeight="320"/>
+                                                <Button x:Name="HomeRefreshServers" Grid.Column="1" Style="{StaticResource ActionButton}" Margin="6,0,0,0"
+                                                        FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" MinHeight="34" Width="36" Padding="0"
+                                                        ToolTip="Обновить серверы подписки" AutomationProperties.Name="Обновить серверы"
+                                                        IsEnabled="{Binding IsEnabled, ElementName=VpnRefreshButton}"/>
+                                                <Button x:Name="HomeSwitchServer" Grid.Column="2" Content="Сменить" Style="{StaticResource HeroButton}"
+                                                        Margin="6,0,0,0" Padding="10,5" MinHeight="34" Visibility="Collapsed"/>
+                                            </Grid>
                                         </StackPanel>
                                         <WrapPanel Grid.Row="1" VerticalAlignment="Top">
                                             <Button x:Name="HomeVpnToggleButton" Style="{StaticResource HeroButton}" IsEnabled="False"
@@ -866,7 +1041,7 @@
                                     ToolTip="Выберите профили для последовательной проверки."/>
                             <Button x:Name="AutotuneButton" Content="Автоподбор и генерация" Style="{StaticResource PrimaryButton}"
                                     IsEnabled="False" Margin="0,0,7,0"
-                                    ToolTip="Проверить стратегии для YouTube и Discord. Если работают разные профили, попробовать объединить совместимые правила."/>
+                                    ToolTip="Выбрать цели проверки и подобрать стратегию для них."/>
                             <Button x:Name="StopStrategyTestButton" Content="Остановить тест" Style="{StaticResource WarningButton}"
                                     IsEnabled="False" Visibility="Collapsed"/>
                         </WrapPanel>
@@ -899,7 +1074,7 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <DataGrid x:Name="ProfilesGrid" AutomationProperties.Name="Результаты проверки профилей"
-                                      Background="White" AlternatingRowBackground="#FAFBFE" BorderThickness="0"
+                                      Background="{DynamicResource ManagerSurface}" AlternatingRowBackground="{DynamicResource ManagerInput}" BorderThickness="0"
                                       EnableRowVirtualization="True" HeadersVisibility="Column"
                                       ColumnWidth="*" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EAF0F7"
                                       AutoGenerateColumns="False" IsReadOnly="True" CanUserResizeRows="False" CanUserReorderColumns="False"
@@ -916,7 +1091,7 @@
                                                     <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
                                                                FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                     <TextBlock Grid.Column="1" Text="{Binding CurrentMark}" FontSize="11"
-                                                               Foreground="#1C4CA6" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                                               Foreground="{DynamicResource ManagerLink}" Margin="6,0,0,0" VerticalAlignment="Center"/>
                                                 </Grid>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -954,21 +1129,21 @@
                                         </DataGridTemplateColumn.Header>
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding LatencyLabel}" Foreground="#526580" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding LatencyLabel}" Foreground="{DynamicResource ManagerMuted}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                     <DataGridTemplateColumn Header="Проверено" Width="*" MinWidth="104" SortMemberPath="CheckedSort">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding CheckedLabel}" Foreground="#526580" Margin="12,0,0,0"
+                                                <TextBlock Text="{Binding CheckedLabel}" Foreground="{DynamicResource ManagerMuted}" Margin="12,0,0,0"
                                                            VerticalAlignment="Center" ToolTip="{Binding CheckedDetails}"/>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
-                            <Border Grid.Row="1" Background="#F8FAFE" BorderBrush="#E1E8F3" BorderThickness="0,1,0,0"
+                            <Border Grid.Row="1" Background="{DynamicResource ManagerInput}" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="0,1,0,0"
                                     Padding="15,12" CornerRadius="0,0,8,8">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1014,7 +1189,7 @@
                                              MaxLength="2048" ToolTip="Например, https://example.org" AutomationProperties.Name="Адрес сайта"/>
                                     <Button Grid.Column="1" x:Name="SiteMonitorAdd" Content="Добавить сайт" Margin="8,0,0,0" Style="{StaticResource PrimaryButton}"/>
                                 </Grid>
-                                <TextBlock x:Name="SiteMonitorMessage" Visibility="Collapsed" Margin="0,7,0,0" Foreground="#A3343F"
+                                <TextBlock x:Name="SiteMonitorMessage" Visibility="Collapsed" Margin="0,7,0,0" Foreground="{DynamicResource ManagerDanger}"
                                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Border>
@@ -1108,7 +1283,7 @@
                                 <TextBlock x:Name="AppUpdateStatus" Text="Обновления приложения ещё не проверялись."
                                            Style="{StaticResource Muted}" Margin="0,3,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                                 <TextBox x:Name="AppUpdateDigest" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"
-                                         Background="Transparent" BorderThickness="0" Foreground="#576983" Padding="0"
+                                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource ManagerMuted}" Padding="0"
                                          Margin="0,6,0,0" AutomationProperties.Name="SHA-256 файла релиза"/>
                                 <WrapPanel Margin="0,11,0,0">
                                     <Button x:Name="InstallAppUpdateButton" Content="Обновить и перезапустить"
@@ -1122,7 +1297,7 @@
                             </StackPanel>
                         </Border>
                         <DockPanel LastChildFill="True" Margin="0,0,0,12">
-                            <Button x:Name="CheckUpdatesButton" DockPanel.Dock="Right" Content="Проверить обновления Zapret и TgWs Proxy"
+                            <Button x:Name="CheckUpdatesButton" DockPanel.Dock="Right" Content="Проверить обновления Zapret 2 и TgWs Proxy"
                                     Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="12,0,0,0"/>
                             <Button x:Name="ThirdPartyNoticesButton" DockPanel.Dock="Right" Content="Лицензии и исходники"
                                     Style="{StaticResource ActionButton}" Visibility="Collapsed" Margin="12,0,0,0"/>
@@ -1136,37 +1311,20 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,14,0">
-                                    <TextBlock Text="Zapret 1 · классический" Style="{StaticResource PanelHeading}"/>
-                                    <TextBlock x:Name="ZapretInstalledText" Text="Установка проверяется…"
-                                               Style="{StaticResource Muted}" Margin="0,9,0,0"/>
-                                    <TextBlock x:Name="ZapretLatestText" Text="Релизы ещё не проверялись."
-                                               Style="{StaticResource Muted}" Margin="0,3,0,0"/>
-                                    <CheckBox x:Name="AutoInstallZapretUpdate" Content="Обновлять Zapret 1 при запуске"
-                                              IsEnabled="False" Margin="0,8,0,0"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
-                                    <Button x:Name="ZapretReleaseButton" Content="GitHub" Style="{StaticResource ActionButton}"
-                                            Visibility="Collapsed" Margin="0,0,7,0" AutomationProperties.Name="Релиз zapret на GitHub"/>
-                                    <Button x:Name="InstallZapretButton" Content="Установить" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,7,0"/>
-                                    <Button x:Name="RemoveZapretButton" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False"/>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Margin="0,0,14,0">
                                     <TextBlock Text="Zapret 2" Style="{StaticResource PanelHeading}"/>
                                     <TextBlock x:Name="Zapret2InstalledText" Text="Установка проверяется…"
                                                Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,9,0,0" AutomationProperties.LiveSetting="Polite"/>
-                                    <TextBlock x:Name="Zapret2PackageInfo" Text="Встроенный пакет для Windows x64."
-                                               Style="{StaticResource Muted}" Margin="0,3,0,0"/>
+                                    <TextBlock x:Name="Zapret2LatestText" Text="Релизы ещё не проверялись."
+                                               Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                    <CheckBox x:Name="AutoInstallZapret2Update" Content="Обновлять Zapret 2 при запуске"
+                                              IsEnabled="False" Margin="0,8,0,0"/>
                                 </StackPanel>
-                                <Button x:Name="InstallZapret2Button" Grid.Column="1" VerticalAlignment="Center"
-                                        Content="Установить Zapret 2" Style="{StaticResource PrimaryButton}" IsEnabled="False"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Button x:Name="Zapret2ReleaseButton" Content="GitHub" Style="{StaticResource ActionButton}"
+                                            Margin="0,0,7,0" AutomationProperties.Name="Релиз Zapret 2 на GitHub"/>
+                                    <Button x:Name="InstallZapret2Button" Content="Установить" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,7,0"/>
+                                    <Button x:Name="RemoveZapret2Button" Content="Удалить" Style="{StaticResource DangerButton}" IsEnabled="False"/>
+                                </StackPanel>
                             </Grid>
                         </Border>
                         <Border Style="{StaticResource Panel}">
@@ -1206,6 +1364,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,14,0">
                                     <TextBlock Text="Встроенный VPN" Style="{StaticResource PanelHeading}"/>
+                                    <TextBlock x:Name="LiveVpnPing" Visibility="Collapsed" Style="{StaticResource Muted}" FontWeight="SemiBold" Margin="0,4,0,0"/>
                                     <TextBlock x:Name="ManagedVpnDetails" Style="{StaticResource Muted}" Text="Выберите VPN-профиль." Margin="0,4,0,0"/>
                                     <TextBlock x:Name="ExternalVpnDetails" Style="{StaticResource Muted}" TextWrapping="Wrap"
                                                Margin="0,4,0,0" Visibility="Collapsed"/>
@@ -1259,10 +1418,10 @@
                                     <TextBlock Text="Профили" Style="{StaticResource PanelHeading}"/>
                                     <Grid Margin="0,8,0,0">
                                         <ListBox x:Name="VpnProfileList" MinHeight="92" MaxHeight="168" SelectedValuePath="Id"
-                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderBrush="#D9E3EF"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" BorderBrush="{DynamicResource ManagerLine}"
                                                  AutomationProperties.Name="Сохранённые VPN-профили">
                                             <ListBox.ItemContainerStyle>
-                                                <Style TargetType="ListBoxItem">
+                                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                                     <Setter Property="Padding" Value="8,5"/>
                                                     <Setter Property="ContextMenu">
@@ -1298,13 +1457,13 @@
                                                 IsEnabled="False" Margin="0,0,0,5"/>
                                     </WrapPanel>
                                 </StackPanel>
-                                <Border Grid.Column="1" BorderBrush="#DCE4F0" BorderThickness="1,0,0,0" Padding="12,0,0,0">
+                                <Border Grid.Column="1" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="1,0,0,0" Padding="12,0,0,0">
                                     <StackPanel>
                                         <TextBlock Text="Сервер" Style="{StaticResource PanelHeading}"/>
                                         <ComboBox x:Name="VpnServerPicker" MinHeight="36" Padding="8,4" Margin="0,8,0,0" SelectedValuePath="Id"
                                                   AutomationProperties.Name="Сервер VPN" IsEnabled="False">
                                             <ComboBox.ItemContainerStyle>
-                                                <Style TargetType="ComboBoxItem">
+                                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
                                                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                                 </Style>
                                             </ComboBox.ItemContainerStyle>
@@ -1316,10 +1475,10 @@
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock TextTrimming="CharacterEllipsis">
-                                                            <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Protocol, Mode=OneWay}" Foreground="#526580"/>
+                                                            <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Protocol, Mode=OneWay}" Foreground="{DynamicResource ManagerMuted}"/>
                                                         </TextBlock>
                                                         <TextBlock Grid.Column="1" Text="{Binding Latency}" Margin="8,0,0,0"
-                                                                   FontWeight="SemiBold" Foreground="#245781"/>
+                                                                   FontWeight="SemiBold" Foreground="{DynamicResource ManagerLink}"/>
                                                     </Grid>
                                                 </DataTemplate>
                                             </ComboBox.ItemTemplate>
@@ -1420,6 +1579,42 @@
                     </Border>
                 </ScrollViewer>
 
+                <ScrollViewer x:Name="PreferencesPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Тема приложения" Style="{StaticResource PanelHeading}"/>
+                                <WrapPanel Margin="0,12,0,0">
+                                    <RadioButton x:Name="LightTheme" GroupName="Theme" Style="{StaticResource ThemeChoice}" Width="122" Tag="&#xE706;" Margin="0,0,10,0" Content="Светлая"/>
+                                    <RadioButton x:Name="DarkTheme" GroupName="Theme" Style="{StaticResource ThemeChoice}" Width="122" Tag="&#xE708;" Content="Тёмная"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Задержка VPN" Style="{StaticResource PanelHeading}"/>
+                                <TextBlock Text="Как часто проверять ответ сайта через подключённый сервер" TextWrapping="Wrap" Style="{StaticResource Muted}" Margin="0,8,0,10"/>
+                                <ComboBox x:Name="LivePingInterval" SelectedValuePath="Tag" HorizontalAlignment="Left" Width="222" MinHeight="36" Padding="8,5" AutomationProperties.Name="Интервал проверки VPN">
+                                    <ComboBoxItem Tag="5" Content="Каждые 5 секунд"/>
+                                    <ComboBoxItem Tag="10" Content="Каждые 10 секунд"/>
+                                    <ComboBoxItem Tag="15" Content="Каждые 15 секунд"/>
+                                    <ComboBoxItem Tag="30" Content="Каждые 30 секунд"/>
+                                    <ComboBoxItem Tag="60" Content="Раз в минуту"/>
+                                    <ComboBoxItem Tag="120" Content="Раз в 2 минуты"/>
+                                    <ComboBoxItem Tag="300" Content="Раз в 5 минут"/>
+                                    <ComboBoxItem Tag="0" Content="Отключить проверку"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Panel}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Автозапуск" Style="{StaticResource PanelHeading}"/>
+                                <CheckBox x:Name="LaunchAtLogin" Content="Запускать Zapret Manager при входе в Windows" Margin="0,13,0,8"/>
+                                <TextBlock Text="Windows откроет менеджер из текущей папки. Для системных действий потребуется подтвердить запрос прав." Style="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
                 <ScrollViewer x:Name="FaqPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
@@ -1428,6 +1623,14 @@
                                 <TextBlock Text="VPN" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
                                 <Expander Header="Как добавить ключ или подписку, если подключение не удаётся?" Style="{StaticResource FaqQuestion}">
                                     <TextBlock Text="Во вкладке «VPN» вставьте ссылку целиком и нажмите «Добавить». Для HTTPS-подписки выберите профиль, нажмите «Загрузить серверы», выберите сервер и нажмите «Подключить». Если список пуст, проверьте срок действия подписки. Менеджер читает списки ссылок в обычном тексте и в Base64."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Как сменить локацию без отключения VPN?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="На главной выберите сервер и нажмите «Сменить». Круговая стрелка обновляет список из подписки. Запомнится последняя выбранная локация каждого профиля. Менеджер проверит новый сервер до переключения. Если проверка не пройдёт, соединение останется на прежнем. При смене IP активным приложениям может понадобиться переподключение. Если VPN запущен версией 2.x, переподключите его один раз в версии 3.0."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Где изменить тему, интервал проверки и автозапуск?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Откройте «Настройки» над FAQ. Выберите светлую или тёмную тему. Задержку можно проверять с интервалом от 5 секунд до 5 минут или отключить проверку. Автозапуск открывает менеджер при входе в Windows. Подключение VPN остаётся ручным."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как подключить VPN из YAML-файла?" Style="{StaticResource FaqQuestion}">
@@ -1439,7 +1642,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как выбрать самый быстрый сервер и что означают миллисекунды?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Выберите профиль и нажмите «Проверить через VPN». Менеджер один раз запрашивает тестовую страницу Cloudflare через каждый сервер и измеряет время до первого байта ответа. Список сортируется по задержке. Когда встроенный VPN отключён, нажмите «Подключить самый быстрый»."
+                                    <TextBlock Text="«Проверить через VPN» запрашивает тестовую страницу Cloudflare через каждый сервер и сортирует список по времени до первого байта ответа. Нажмите «Подключить самый быстрый», в том числе при уже подключённом VPN. В карточке VPN время ответа активного сервера обновляется отдельно, по умолчанию раз в 15 секунд."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                             </StackPanel>
@@ -1448,7 +1651,7 @@
                             <StackPanel>
                                 <TextBlock Text="Zapret и стратегии" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
                                 <Expander Header="Чем отличаются Zapret 1 и Zapret 2?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Классический Zapret 1 использует winws.exe и стратегии Flowseal 1.x. Zapret 2 использует winws2.exe, библиотеки Lua и стратегии Flowseal 2.x. У каждого движка своя папка, списки и набор совместимых стратегий. Во вкладке «Обновления» видно, какой пакет установлен, а во вкладке «Тесты» можно выбрать движок и проверить его на своём подключении."
+                                    <TextBlock Text="Классический Zapret 1 использует winws.exe и стратегии Flowseal 1.x. Zapret 2 использует winws2.exe, библиотеки Lua и стратегии Flowseal 2.x. У каждого движка своя папка, списки и набор совместимых стратегий. Во вкладке «Тесты» можно выбрать любой из двух движков. Обновление через карточку компонента доступно для Zapret 2."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Discord, картинки или YouTube не загружаются. Как выбрать стратегию?" Style="{StaticResource FaqQuestion}">
@@ -1456,7 +1659,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Что делает «Автоподбор и генерация»?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Выберите Zapret или Zapret 2 во вкладке «Тесты» и отключите VPN. Для Zapret 2 менеджер может сгенерировать варианты и при первом запуске. Он проверяет видео YouTube в отдельном окне браузера. Для проверки голоса подключитесь к звонку Discord и отметьте, слышите ли вы друг друга. Если видео и голос заработали на разных стратегиях, менеджер попробует объединить их совместимые правила и перепроверит результат. Подробности откроются по кнопке «Итоги подбора»."
+                                    <TextBlock Text="Отключите VPN и выберите движок во вкладке «Тесты». Нажмите «Автоподбор и генерация» и отметьте только нужные проверки. Если нужен только YouTube, оставьте галочку у видео. Менеджер откроет плеер в отдельном окне и пропустит Discord. Для проверки голоса понадобится собеседник. Менеджер повторно проверит подходящую стратегию и покажет результаты в «Итогах подбора»."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как остановить проверку стратегий?" Style="{StaticResource FaqQuestion}">
@@ -1494,11 +1697,11 @@
                             <StackPanel>
                                 <TextBlock Text="Менеджер и Windows" Style="{StaticResource PanelHeading}" Margin="0,0,0,6"/>
                                 <Expander Header="Как установить компоненты и включить автообновления?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="Во вкладке «Обновления» у каждого пакета своя карточка. «Zapret 1 · классический» устанавливает Flowseal 1.x, «Zapret 2» — комплект Flowseal 2.x из EXE менеджера. Пакеты могут стоять рядом. Для менеджера, Zapret 1 и TgWs Proxy здесь же можно включить автообновление. Выбор работающего движка находится во вкладке «Тесты»."
+                                    <TextBlock Text="В «Обновлениях» для Zapret 2 и TgWs Proxy можно открыть GitHub, установить, обновить или удалить пакет. Автообновление при запуске включается отдельно. Если в релизе Zapret 2 изменились движок или Lua-библиотеки, может понадобиться новая версия менеджера. Классический Zapret доступен при выборе движка в «Тестах»."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Что произойдёт с Zapret, если включить VPN?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="При подключении VPN из менеджера останавливается активный Zapret 1 или Zapret 2. При включении Zapret менеджер отключает свой VPN. Если подключение открыто сторонним клиентом, отключите его в том клиенте. Если Windows распознаёт внешний VPN, открытый менеджер с подключённым помощником остановит работающую службу Zapret. TgWs управляется отдельно. Перед тестом стратегий отключите VPN, чтобы измерить доступ через своего провайдера."
+                                    <TextBlock Text="VPN и Zapret можно использовать одновременно. Предупреждение о возможной нестабильности появится, только когда вместе с VPN запущен Zapret или TgWs Proxy. Компоненты продолжат работать, пока вы сами их не остановите. Для проверки стратегий отключите VPN, чтобы измерять доступ через своего провайдера."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Почему Windows запрашивает разрешение администратора?" Style="{StaticResource FaqQuestion}">
@@ -1526,19 +1729,19 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Border x:Name="AdminAccessPanel" Grid.ColumnSpan="3" Margin="0,0,0,7" Padding="10,6"
-                        Background="#EAF0F8" CornerRadius="6" Visibility="Collapsed">
+                        Background="{DynamicResource ManagerInput}" CornerRadius="6" Visibility="Collapsed">
                     <DockPanel>
                         <Button x:Name="RequestAdminAccessButton" DockPanel.Dock="Right" Content="Запросить права"
                                 Style="{StaticResource ActionButton}" Padding="10,4" MinHeight="28" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="AdminAccessMessage" Foreground="#354B65" TextWrapping="Wrap" Margin="0,0,12,0"
+                        <TextBlock x:Name="AdminAccessMessage" Foreground="{DynamicResource ManagerMuted}" TextWrapping="Wrap" Margin="0,0,12,0"
                                    VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                     </DockPanel>
                 </Border>
-                <TextBlock x:Name="StatusText" Grid.Row="1" MinHeight="20" Text="Читаю состояние компонентов…" Foreground="#526580"
+                <TextBlock x:Name="StatusText" Grid.Row="1" MinHeight="20" Text="Читаю состояние компонентов…" Foreground="{DynamicResource ManagerMuted}"
                            TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock x:Name="AdminAccessReady" Grid.Row="1" Grid.Column="1" Visibility="Collapsed"
                            Text="Помощник подключён" ToolTip="Права для системных действий получены."
-                           FontSize="11" Foreground="#417158" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                           FontSize="11" Foreground="{DynamicResource ManagerSuccess}" VerticalAlignment="Center" Margin="12,0,0,0"/>
                 <ProgressBar x:Name="BusyProgress" Grid.Row="1" Grid.Column="2" IsIndeterminate="True" Visibility="Collapsed"
                              Width="118" Height="4" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#235AC8"/>
             </Grid>

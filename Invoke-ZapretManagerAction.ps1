@@ -8,6 +8,8 @@ param(
     [string]$ResultPath,
     [string]$ResultReaderSid,
     [string]$CandidateList,
+    [ValidatePattern('\A(?:Video|Discord|Images|Voice)(?:,(?:Video|Discord|Images|Voice)){0,3}\z')]
+    [string]$AutotuneTargets = 'Video,Voice',
     [switch]$BenchmarkAfterRepair
 )
 
@@ -248,13 +250,12 @@ try {
 
     switch ($Action) {
         'Autotune' {
-            $outcome = & (Join-Path $PSScriptRoot 'Invoke-ZapretAutotune.ps1') -ResultPath $ResultPath -CancellationPath $cancelPath
+            $outcome = & (Join-Path $PSScriptRoot 'Invoke-ZapretAutotune.ps1') -ResultPath $ResultPath -CancellationPath $cancelPath -Targets ($AutotuneTargets.Split(','))
         }
         'Switch' {
             Write-ActionProgress 'Перезапускаю службу zapret'
-            Import-Module (Join-Path $PSScriptRoot 'ZapretManager.ModeSwitch.psm1') -ErrorAction Stop
-            $switched = Invoke-ZapretWithVpnStopped { Switch-ZapretProfile $Profile $current }
-            $message = if ($switched) { "Встроенный VPN отключён. Включён $Profile" } else { "Включён $Profile" }
+            Switch-ZapretProfile $Profile $current
+            $message = "Включён $Profile"
             $outcome = @{ Success = $true; Message = $message; Error = $null }
         }
         'TestActive' {

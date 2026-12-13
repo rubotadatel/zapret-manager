@@ -437,6 +437,14 @@ internal static partial class Launcher
                 }
                 break;
             case "Autotune":
+                script = ActionWorker;
+                if (text.Length != 0)
+                {
+                    if (!Regex.IsMatch(text, @"\A(?:Video|Discord|Images|Voice)(?:,(?:Video|Discord|Images|Voice)){0,3}\z"))
+                        return false;
+                    options.AddRange(new[] { "-AutotuneTargets", text });
+                }
+                break;
             case "RepairMedia":
                 script = ActionWorker;
                 break;
@@ -458,6 +466,7 @@ internal static partial class Launcher
                 break;
             case "InstallZapret":
             case "AutoUpdateZapret":
+            case "AutoUpdateZapret2":
                 if (!Regex.IsMatch(request[3], @"\Av?[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}\z")) return false;
                 options.AddRange(new[] { "-Tag", request[3] });
                 break;
@@ -483,9 +492,10 @@ internal static partial class Launcher
                 break;
             case "StartZapret":
             case "StopZapret":
-            case "StopZapretForExternalVpn":
             case "StopBoth":
             case "InstallZapret2":
+            case "UpdateZapret2":
+            case "RemoveZapret2":
             case "RemoveZapret":
             case "VpnDisconnect":
                 break;

@@ -3,7 +3,7 @@
 function Get-FlowsealRepository {
     param([string]$Product)
 
-    if ($Product -eq 'Zapret') { return 'zapret-discord-youtube' }
+    if ($Product -in 'Zapret', 'Zapret2') { return 'zapret-discord-youtube' }
     if ($Product -eq 'TgWsProxy') { return 'tg-ws-proxy' }
     throw 'Неизвестный проект Flowseal.'
 }
@@ -38,7 +38,7 @@ function Get-FlowsealRelease {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Zapret', 'TgWsProxy')]
+        [ValidateSet('Zapret', 'Zapret2', 'TgWsProxy')]
         [string]$Product,
 
         [ValidatePattern('^v?[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}$')]
@@ -50,12 +50,14 @@ function Get-FlowsealRelease {
     $route = if ($Tag) { "tags/$Tag" } else { 'latest' }
     try {
         $metadata = Invoke-FlowsealRequest "$endpoint/$route"
-        if ($Product -eq 'Zapret' -and -not $Tag -and $metadata.tag_name -notmatch '^v?1\.') {
+        $major = if ($Product -eq 'Zapret2') { 2 } else { 1 }
+        $family = "^v?$major\.\d{1,6}\.\d{1,6}$"
+        if ($Product -ne 'TgWsProxy' -and -not $Tag -and $metadata.tag_name -notmatch $family) {
             $recent = Invoke-FlowsealRequest "$($endpoint)?per_page=50"
             $metadata = $recent | Where-Object {
-                -not $_.draft -and -not $_.prerelease -and $_.tag_name -match '^v?1\.\d{1,6}\.\d{1,6}$'
+                -not $_.draft -and -not $_.prerelease -and $_.tag_name -match $family
             } | Select-Object -First 1
-            if (-not $metadata) { throw 'Не удалось найти выпуск классического Zapret в последних релизах.' }
+            if (-not $metadata) { throw "Не удалось найти стабильный выпуск Flowseal $major.x." }
         }
     } catch {
         throw "Не удалось получить релиз Flowseal/$repo. $($_.Exception.Message)"
@@ -76,8 +78,8 @@ function Get-FlowsealRelease {
 
     $architecture = $env:PROCESSOR_ARCHITECTURE
     if ($env:PROCESSOR_ARCHITEW6432) { $architecture = $env:PROCESSOR_ARCHITEW6432 }
-    $assetKind = if ($Product -eq 'Zapret') { 'Zip' } else { 'PortableExe' }
-    $assetName = if ($Product -eq 'Zapret') {
+    $assetKind = if ($Product -ne 'TgWsProxy') { 'Zip' } else { 'PortableExe' }
+    $assetName = if ($Product -ne 'TgWsProxy') {
         "zapret-discord-youtube-$version.zip"
     } elseif ($architecture -eq 'ARM64') {
         'TgWsProxy_windows_arm64.exe'
@@ -105,7 +107,9 @@ function Get-FlowsealRelease {
     }
     $note = if ($Product -eq 'Zapret' -and [version]$version -ge [version]'2.0') {
         'Для этой версии используйте карточку «Zapret 2» во вкладке «Обновления».'
-    } elseif ($Product -eq 'Zapret' -and $architecture -eq 'ARM64') {
+    } elseif ($Product -eq 'Zapret2' -and $releaseTag -notmatch $family) {
+        'Для Zapret 2 требуется пакет Flowseal 2.x.'
+    } elseif ($Product -ne 'TgWsProxy' -and $architecture -eq 'ARM64') {
         'Совместимость пакета zapret с Windows ARM64 не подтверждена.'
     } elseif (-not $assetUrl) {
         'Для этой версии нет файла установки Windows.'

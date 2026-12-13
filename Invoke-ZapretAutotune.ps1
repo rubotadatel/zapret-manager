@@ -1,7 +1,9 @@
 ﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResultPath,
-    [Parameter(Mandatory)][string]$CancellationPath
+    [Parameter(Mandatory)][string]$CancellationPath,
+    [ValidateSet('Video','Discord','Images','Voice')]
+    [ValidateCount(1,4)][string[]]$Targets = @('Video','Voice')
 )
 
 Set-StrictMode -Version Latest
@@ -17,6 +19,7 @@ function New-AutotuneCandidate {
     [pscustomobject]@{
         Profile = $Name; Control = 'Unknown'; Https = @(); Video = New-AutotuneCheck
         Voice = New-AutotuneCheck; VideoAttempted = $false; VoiceAttempted = $false
+        Discord = New-AutotuneCheck; Images = New-AutotuneCheck
         Detail = ''; VideoScore = 0; DiscordScore = 0
     }
 }
@@ -27,7 +30,7 @@ function Write-AutotuneProgress {
 }
 
 function Get-AutotunePlan {
-    & (Join-Path $PSScriptRoot 'Measure-ZapretProfiles.ps1') -ResolveOnly -CancellationPath $CancellationPath
+    & (Join-Path $PSScriptRoot 'Measure-ZapretProfiles.ps1') -ResolveOnly -AutotuneTargets $Targets -CancellationPath $CancellationPath
 }
 
 function Assert-AutotuneNetwork {
@@ -61,6 +64,22 @@ function Set-AutotuneMeasurements {
     $Candidate.Https = @($passed | ForEach-Object Probe | Sort-Object -Unique)
     $Candidate.VideoScore = @($Candidate.Https | Where-Object { $_ -in 'YouTube','YouTubeThumbnail' }).Count
     $Candidate.DiscordScore = @($Candidate.Https | Where-Object { $_ -like 'Discord*' }).Count
+    foreach ($goal in $webGoals) {
+        $probes = $webProbes[$goal]
+        $results = @($Rows | Where-Object { $_.Probe -in $probes })
+        $missing = @($probes | Where-Object { $_ -notin $Candidate.Https })
+        $failed = @($results | Where-Object { -not $_.Success })
+        $Candidate.$goal.Status = if ($missing.Count -or $failed.Count) { 'Fail' } else { 'Pass' }
+        $Candidate.$goal.Detail = "$($labels[$goal]) — успешно $($results.Count - $failed.Count) из $($results.Count)."
+    }
+}
+
+function Test-AutotuneWebGoals {
+    param($Candidate)
+    foreach ($goal in $webGoals) {
+        if ($Candidate.$goal.Status -ne 'Pass') { return $false }
+    }
+    $true
 }
 
 function Get-AutotuneFinalists {
@@ -73,7 +92,9 @@ function Get-AutotuneFinalists {
         @{Expression = 'DiscordScore'; Descending = $true}
         'Profile'
     )
-    $video = @($eligible | Where-Object { $_.Video.Status -eq 'Pass' } | Sort-Object -Property $videoOrder | Select-Object -First 3)
+    $ranked = @($eligible | Where-Object { $_.Video.Status -eq 'Pass' -and (Test-AutotuneWebGoals $_) } | Sort-Object -Property $videoOrder)
+    if ('Voice' -notin $Targets) { return $ranked }
+    $video = @($ranked | Select-Object -First 3)
     $names = @($video | ForEach-Object Profile)
     $video
     $others = @($eligible | Where-Object { $_.Profile -notin $names } | Sort-Object -Property $voiceOrder)
@@ -105,13 +126,15 @@ function Get-AutotuneVideoMetric {
 
 function Invoke-AutotuneApplicationChecks {
     param($Candidate, [string]$Label, [ValidateSet('Both','Video','Voice')][string]$Kind = 'Both', [switch]$Direct)
-    if ($Kind -ne 'Voice') {
+    if ('Video' -in $Targets -and $Kind -ne 'Voice') {
         Write-AutotuneProgress "Проверяю воспроизведение YouTube · $Label"
         $Candidate.VideoAttempted = $true
         $Candidate.Video = Request-ZmAutotuneCheck -Kind Video -Profile $Label -ResultPath $ResultPath -CancellationPath $CancellationPath
         Assert-ZmAutotuneActive -CancellationPath $CancellationPath
         if ($Kind -eq 'Video' -or ($Direct -and $Candidate.Video.Status -ne 'Pass')) { return }
     }
+    if ('Voice' -notin $Targets -or $Kind -eq 'Video') { return }
+    if (($Direct -or 'Video' -notin $Targets) -and -not (Test-AutotuneWebGoals $Candidate)) { return }
     Write-AutotuneProgress "Проверяю голос Discord в обе стороны · $Label"
     $Candidate.VoiceAttempted = $true
     $Candidate.Voice = Request-ZmAutotuneCheck -Kind Voice -Profile $Label -ResultPath $ResultPath -CancellationPath $CancellationPath
@@ -123,9 +146,19 @@ function Test-AutotuneVoice {
     $Candidate.Voice.Status -eq 'Pass' -and $Candidate.Voice.HeardPeer -eq 'Pass' -and $Candidate.Voice.PeerHeard -eq 'Pass'
 }
 
+function Test-AutotuneGoal {
+    param($Candidate, [string]$Goal)
+    if ($Goal -eq 'Voice') { return (Test-AutotuneVoice $Candidate) }
+    $Candidate.$Goal.Status -eq 'Pass'
+}
+
 function Test-AutotuneComplete {
     param($Candidate)
-    $Candidate.Control -eq 'Pass' -and $Candidate.Video.Status -eq 'Pass' -and (Test-AutotuneVoice $Candidate)
+    if ($Candidate.Control -ne 'Pass') { return $false }
+    foreach ($goal in $Targets) {
+        if (-not (Test-AutotuneGoal $Candidate $goal)) { return $false }
+    }
+    $true
 }
 
 function Invoke-AutotuneTrial {
@@ -149,8 +182,7 @@ function Invoke-AutotuneTrial {
         Assert-ZmAutotuneActive -CancellationPath $CancellationPath
         $Candidate.Detail = $_.Exception.GetBaseException().Message
         $Candidate.Control = 'Unknown'
-        $Candidate.Video = New-AutotuneCheck $Candidate.Detail
-        $Candidate.Voice = New-AutotuneCheck $Candidate.Detail
+        foreach ($goal in $Targets) { $Candidate.$goal = New-AutotuneCheck $Candidate.Detail }
     } finally {
         if ($null -ne $process) {
             try {
@@ -208,7 +240,7 @@ function Confirm-AutotuneProfile {
     if (Test-AutotuneComplete $verification) {
         $result.Status = 'Applied'
         $result.Profile = $Name
-        $result.Message = "Включён $Name. Подтверждены воспроизведение YouTube, голос Discord в обе стороны и контроль HTTPS."
+        $result.Message = "Включён $Name. Повторная проверка пройдена ($selection)."
         return $true
     }
     Restore-AutotuneService $false
@@ -233,7 +265,12 @@ function Get-AutotuneGeneratedFile {
 }
 
 function Invoke-ZmAutotune {
+    $labels = @{ Video = 'видео YouTube'; Discord = 'подключение к Discord'; Images = 'изображения Discord'; Voice = 'двусторонний голос Discord' }
+    $selection = ($Targets | ForEach-Object { $labels[$_] }) -join ', '
+    $webProbes = @{ Discord = @('DiscordApi','DiscordGateway'); Images = @('DiscordCdn','DiscordMedia','DiscordExternal') }
+    $webGoals = @($Targets | Where-Object { $webProbes.ContainsKey($_) })
     $result = @{
+        Targets = $Targets
         Success = $true; Cancelled = $false; Error = $null; Status = 'Inconclusive'
         Message = ''; Profile = $null; Baseline = New-AutotuneCandidate 'Без zapret'
         Candidates = @(); Final = $null; Compositions = @()
@@ -278,7 +315,7 @@ function Invoke-ZmAutotune {
             Assert-ZmAutotuneActive -CancellationPath $CancellationPath
             if (Test-AutotuneComplete $second) {
                 $result.Status = 'Direct'
-                $result.Message = 'На этом подключении YouTube и двусторонний голос Discord работают без zapret. Исходное состояние службы восстановлено.'
+                $result.Message = "Выбранные проверки прошли дважды без Zapret ($selection). Исходное состояние службы восстановлено."
                 return $result
             }
         }
@@ -286,7 +323,7 @@ function Invoke-ZmAutotune {
         $names = @($snapshot.Profiles)
         if ($zapret2) {
             Write-AutotuneProgress 'Готовлю варианты стратегий Zapret 2'
-            foreach ($seed in (Get-Zapret2AutotuneSeeds -InstallPath $snapshot.InstallPath)) {
+            foreach ($seed in (Get-Zapret2AutotuneSeeds -InstallPath $snapshot.InstallPath -Targets $Targets)) {
                 Assert-ZmAutotuneActive -CancellationPath $CancellationPath
                 if ($seed.Supported) {
                     $name = Get-AutotuneGeneratedFile $seed
@@ -301,14 +338,19 @@ function Invoke-ZmAutotune {
             Assert-ZmAutotuneActive -CancellationPath $CancellationPath
             $index++
             Write-AutotuneProgress "Проверяю HTTPS, $index из $($result.Candidates.Count) · $($candidate.Profile)"
-            Invoke-AutotuneTrial $candidate -Kind Video
+            if ('Video' -in $Targets) {
+                Invoke-AutotuneTrial $candidate -Kind Video
+            } else {
+                Invoke-AutotuneTrial $candidate -Kind Both
+                if ((Test-AutotuneComplete $candidate) -and (Confirm-AutotuneProfile $candidate.Profile)) { return $result }
+            }
         }
-        $finalists = @(Get-AutotuneFinalists $result.Candidates)
+        $finalists = @(if ('Video' -in $Targets) { Get-AutotuneFinalists $result.Candidates })
         foreach ($candidate in $finalists) {
-            Invoke-AutotuneTrial $candidate -Kind Voice
+            if ('Voice' -in $Targets) { Invoke-AutotuneTrial $candidate -Kind Voice }
             if ((Test-AutotuneComplete $candidate) -and (Confirm-AutotuneProfile $candidate.Profile)) { return $result }
         }
-        $video = @($result.Candidates | Where-Object { $_.Video.Status -eq 'Pass' -and $_.Control -eq 'Pass' } |
+        $video = @($result.Candidates | Where-Object { $_.Video.Status -eq 'Pass' -and $_.Control -eq 'Pass' -and (Test-AutotuneWebGoals $_) } |
             Sort-Object @{Expression = { Get-AutotuneVideoMetric $_ 'BufferingMs' }}, @{Expression = { Get-AutotuneVideoMetric $_ 'StartupMs' }}, Profile)
         $voice = @($finalists | Where-Object { (Test-AutotuneVoice $_) -and $_.Control -eq 'Pass' })
         $testedCombinations = 0
@@ -342,14 +384,17 @@ function Invoke-ZmAutotune {
                 $pair.Detail = 'Комбинация не прошла итоговую проверку.'
             }
         }
-        $videoConfirmed = if ($video.Count) { $video[0].Profile } elseif ($result.Baseline.Video.Status -eq 'Pass') { 'без zapret' } else { 'не подтверждено' }
-        $voiceConfirmed = if ($voice.Count) { $voice[0].Profile } elseif (Test-AutotuneVoice $result.Baseline) { 'без zapret' } else { 'не подтверждено' }
-        $partial = $videoConfirmed -ne 'не подтверждено' -or $voiceConfirmed -ne 'не подтверждено'
+        $checked = @($result.Baseline) + $result.Candidates
+        $partial = $false
+        $details = foreach ($goal in $Targets) {
+            $passed = $checked | Where-Object {
+                $_.Control -eq 'Pass' -and (Test-AutotuneGoal $_ $goal)
+            } | Select-Object -First 1
+            if ($passed) { $partial = $true; "$($labels[$goal]) — $($passed.Profile)" }
+            else { "$($labels[$goal]) — не подтверждено" }
+        }
         $result.Status = if ($partial) { 'Partial' } else { 'Inconclusive' }
-        $played = @($result.Candidates | Where-Object VideoAttempted).Count
-        $called = @($result.Candidates | Where-Object VoiceAttempted).Count
-        $answered = @($result.Candidates | Where-Object { $_.Voice.HeardPeer -in 'Pass','Fail' -and $_.Voice.PeerHeard -in 'Pass','Fail' }).Count
-        $result.Message = "YouTube — $videoConfirmed. Голос Discord в обе стороны — $voiceConfirmed. Проба видео запускалась у $played из $($result.Candidates.Count) профилей, проба голоса — у $called. Ответ по обоим направлениям получен у $answered. Общий профиль не подтверждён. Исходное состояние службы восстановлено."
+        $result.Message = "Ни один профиль не прошёл все проверки дважды ($($details -join ', ')). Исходное состояние службы восстановлено."
     } catch [OperationCanceledException] {
         $result.Status = 'Cancelled'; $result.Cancelled = $true; $result.Message = 'Автоподбор остановлен.'
     } catch {

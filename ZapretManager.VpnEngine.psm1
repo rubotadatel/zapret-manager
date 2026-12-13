@@ -349,6 +349,10 @@ function Get-ZapretManagedVpnState {
         $state.ServerName = [string]$running.Record.ServerName
         $state.EngineName = if ($running.Core -eq 'Xray') { 'Xray' } else { 'sing-box' }
         $state.EngineVersion = [string]$running.Record.EngineVersion
+        if ($running.Record.PSObject.Properties['Uplink']) {
+            $state.EngineName = if ($running.Record.Uplink.Core -ceq 'Xray') { 'Xray' } else { 'sing-box' }
+            $state.EngineVersion = [string]$running.Record.Uplink.Version
+        }
     }
     $state
 }
@@ -462,7 +466,7 @@ function New-SingBoxBootstrapDns {
 }
 
 function New-ZapretVpnEngineConfiguration {
-    param([Parameter(Mandatory)][object]$Outbound)
+    param([Parameter(Mandatory,ParameterSetName="Server")][object]$Outbound, [Parameter(Mandatory,ParameterSetName="Router")][switch]$Router)
 
     @{
         log = @{ disabled = $true }
@@ -479,7 +483,7 @@ function New-ZapretVpnEngineConfiguration {
             auto_route = $true; strict_route = $true; stack = 'system'; dns_mode = 'hijack'
             route_address = $script:tunnelRoutes
         })
-        outbounds = @(New-SingBoxVpnOutbound $Outbound)
+        outbounds = @(if (-not $Router) { New-SingBoxVpnOutbound $Outbound })
         route = @{
             auto_detect_interface = $true; default_domain_resolver = 'bootstrap'; final = 'vpn'
             rules = @(@{ port = 53; action = 'hijack-dns' })
@@ -505,7 +509,7 @@ function New-VpnCoreConfiguration {
     if ($Core -eq 'Xray') {
         Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnXray.psm1') -ErrorAction Stop
         $config = New-ZapretXrayVpnConfiguration -Outbound $Outbound
-    } else { $config = New-ZapretVpnEngineConfiguration -Outbound $Outbound }
+    } elseif ($Core -eq 'Router') { $config = New-ZapretVpnEngineConfiguration -Router } else { $config = New-ZapretVpnEngineConfiguration -Outbound $Outbound }
     if (-not $Routing -or $Routing.Mode -ceq 'All') { return $config }
     if ($Routing.Mode -cnotin 'Include', 'Exclude') { throw 'Неизвестный режим маршрутизации VPN.' }
 
@@ -672,6 +676,253 @@ function Restore-XrayWeakHostSnapshot {
     }
 }
 
+function New-VpnSlotControl {
+    $reservations = @()
+    try {
+        $ports = foreach ($index in 1..3) {
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listener.ExclusiveAddressUse = $true
+            $listener.Start()
+            $reservations += $listener
+            $listener.LocalEndpoint.Port
+        }
+        [pscustomobject]@{
+            Port = $ports[0]; Secret = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+            left = [pscustomobject]@{ Port=$ports[1]; Key=[guid]::NewGuid().ToString('N') }
+            right = [pscustomobject]@{ Port=$ports[2]; Key=[guid]::NewGuid().ToString('N') }
+        }
+    } finally { foreach ($listener in $reservations) { $listener.Stop() } }
+}
+
+function Save-VpnSlotControl {
+    param([string]$Path, $Control)
+    # The public connection record is readable by the desktop UI. Only the
+    # administrator worker can read the selector token and local transport keys.
+    $acl = [Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-32-544','S-1-5-18') {
+        $identity = [Security.Principal.SecurityIdentifier]::new($sid)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'Allow'))
+    }
+    $stream = if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        [IO.FileStream]::new($Path, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write,
+            [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $acl)
+    } else {
+        [IO.FileSystemAclExtensions]::Create([IO.FileInfo]::new($Path), [IO.FileMode]::CreateNew,
+            [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $acl)
+    }
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($Control | ConvertTo-Json -Depth 4 -Compress))
+        $stream.Write($bytes,0,$bytes.Length)
+    } finally { $stream.Dispose() }
+}
+
+function New-VpnRouterConfiguration {
+    param([string]$Root, $Control, $Routing)
+    # Keep one TUN, DNS and application policy for the lifetime of this connection.
+    $config = New-VpnCoreConfiguration Router $null $Routing
+    $config.outbounds = @(
+        @{ type='selector'; tag='vpn'; outbounds=@('left','right'); default='left'; interrupt_exist_connections=$true }
+        @{ type='direct'; tag='direct' }
+        foreach ($name in 'left','right') {
+            $slot = $Control.$name
+            @{ type='shadowsocks'; tag=$name; server='127.0.0.1'; server_port=$slot.Port; method='aes-128-gcm'; password=$slot.Key }
+        }
+    )
+    # TUN catches the uplink's own connections. Send only those two verified
+    # engine paths out via the physical interface so they never loop into TUN.
+    $paths = foreach ($core in 'SingBox','Xray') {
+        $spec = Get-VpnEngineSpec $core
+        Join-Path (Join-Path $Root $spec.Folder) $spec.Binary
+    }
+    $config.route.rules = @(@{process_path=$paths; action='route'; outbound='direct'}) + $config.route.rules
+    $config.experimental = @{clash_api=@{ external_controller="127.0.0.1:$($Control.Port)"; secret=$Control.Secret }}
+    $config
+}
+
+function New-VpnUplinkConfiguration {
+    param($Outbound, $Slot, [int]$ProbePort, [string]$Password)
+    $uplink = New-ZapretVpnProbeConfiguration -Outbound $Outbound -Port $ProbePort -Username 'probe' -Password $Password
+    $config = $uplink.Configuration
+    # Encrypt local TCP and UDP. A third-party process reusing a vacated port
+    # cannot read traffic or authenticate as a valid gateway.
+    if ($uplink.Core -ceq 'Xray') {
+        $config.inbounds += @{
+            protocol='shadowsocks'; tag='tunnel'; listen='127.0.0.1'; port=$Slot.Port
+            settings=@{ network='tcp,udp'; method='aes-128-gcm'; password=$Slot.Key }
+        }
+        $config.routing.rules[0].inboundTag = @('probe','tunnel')
+    } else {
+        $config.inbounds += @{
+            type='shadowsocks'; tag='tunnel'; listen='127.0.0.1'; listen_port=$Slot.Port
+            method='aes-128-gcm'; password=$Slot.Key
+        }
+    }
+    $uplink
+}
+
+function Initialize-VpnSwitchTransport {
+    Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnUrlLatency.psm1') -ErrorAction Stop
+    Initialize-VpnUrlTransport
+    if (-not ('System.Security.Cryptography.ProtectedData' -as [type])) { Add-Type -AssemblyName System.Security }
+    Initialize-VpnProcessApi
+}
+
+function Get-VpnUplinkPath {
+    param([string]$Root, $Uplink)
+    if ($Uplink.Version -notmatch '^\d+\.\d+\.\d+$' -or $Uplink.Core -notin 'SingBox','Xray') { throw 'Некорректная версия VPN-движка.' }
+    $directory = if ($Uplink.Core -eq 'Xray') { 'xray-' + $Uplink.Version } else { 'engine-' + $Uplink.Version }
+    Join-Path (Join-Path $Root $directory) (Get-VpnEngineSpec $Uplink.Core).Binary
+}
+
+function Stop-VpnUplink {
+    param([string]$Root, $Uplink)
+    if (-not $Uplink) { return }
+    $path = Get-VpnUplinkPath $Root $Uplink
+    $id = [int]$Uplink.ProcessId
+    $creation = [long]$Uplink.Creation
+    if (-not [ZapretManager.VpnProcess]::Stop($id,$path,$creation)) {
+        $live = [ZapretManager.VpnProcess]::Get($id)
+        if ($live -and $live.Path -ieq $path -and $live.Creation -eq $creation) { throw 'Не удалось остановить транспорт VPN.' }
+    }
+}
+
+function Get-VpnSelectedSlot {
+    param($Process, $Control)
+    $result = [ZapretManager.VpnUrlTransport]::Selector($Process,$Control.Port,$Control.Secret,'') | ConvertFrom-Json -ErrorAction Stop
+    if ($result.now -cnotin 'left','right') { throw 'Не удалось проверить выбранный VPN-сервер.' }
+    $result.now
+}
+
+function Set-VpnSelectedSlot {
+    param($Process, $Control, [ValidateSet('left','right')][string]$Slot)
+    $null = [ZapretManager.VpnUrlTransport]::Selector($Process,$Control.Port,$Control.Secret,$Slot)
+    if ((Get-VpnSelectedSlot $Process $Control) -cne $Slot) { throw 'Движок VPN не подтвердил смену сервера.' }
+}
+
+function Measure-VpnUplink {
+    param([string]$Root, $Uplink, [string]$Url = 'https://cp.cloudflare.com/generate_204')
+    $identity = [ZapretManager.VpnProcess]::Get([int]$Uplink.ProcessId)
+    if (-not $identity -or $identity.Creation -ne [long]$Uplink.Creation -or
+        $identity.Path -ine (Get-VpnUplinkPath $Root $Uplink)) { throw 'Выбранный VPN-сервер отключён.' }
+    $bytes = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($Uplink.ProbeSecret), $null, 'CurrentUser')
+    $process = [Diagnostics.Process]::GetProcessById([int]$Uplink.ProcessId)
+    try {
+        $password = [Text.Encoding]::ASCII.GetString($bytes)
+        $elapsed = [ZapretManager.VpnUrlTransport]::Measure($process, $Uplink.ProbePort, 'probe', $password, [uri]$Url, 1500, 6500)
+        [Math]::Max(1, [int][Math]::Round($elapsed))
+    } finally { $process.Dispose(); [Array]::Clear($bytes,0,$bytes.Length) }
+}
+
+function Measure-ZapretActiveVpnLatency {
+    [CmdletBinding()]
+    param()
+    $running = Get-ManagedVpnRecord
+    if (-not $running -or -not $running.Record.PSObject.Properties['Uplink']) { throw 'Переподключите VPN для измерения задержки.' }
+    Initialize-VpnSwitchTransport
+    $elapsed = Measure-VpnUplink (Get-VpnEngineRoot) $running.Record.Uplink
+    $again = Get-ManagedVpnRecord
+    if (-not $again -or $again.Record.Uplink.Creation -cne $running.Record.Uplink.Creation) { throw 'Сервер VPN изменился.' }
+    $elapsed
+}
+
+function Start-VpnUplink {
+    param([string]$Root, $Control, [string]$Slot, $Outbound)
+    $core = Get-VpnCoreForOutbound $Outbound
+    $binary = Install-VpnEngine $Root $core
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.ExclusiveAddressUse = $true
+    $listener.Start()
+    $password = [guid]::NewGuid().ToString('N')
+    try {
+        $port = $listener.LocalEndpoint.Port
+        $uplink = New-VpnUplinkConfiguration $Outbound $Control.$Slot $port $password
+    } finally { $listener.Stop() }
+    $process = Invoke-VpnCoreInput $binary 'run' $uplink.Configuration $core
+    try {
+        [ZapretManager.VpnUrlTransport]::VerifyListener($process,$Control.$Slot.Port,6000)
+        [ZapretManager.VpnUrlTransport]::VerifyListener($process,$port,2500)
+        $identity = [ZapretManager.VpnProcess]::Get($process.Id)
+        if (-not $identity -or $identity.Path -ine $binary) { throw 'Не удалось проверить транспорт VPN.' }
+        $secret = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::ASCII.GetBytes($password),$null,'CurrentUser')
+        [pscustomobject]@{
+            Core=$core; Version=(Get-VpnEngineSpec $core).Version; Slot=$Slot
+            ProcessId=$process.Id; Creation=[string]$identity.Creation
+            ProbePort=$port; ProbeSecret=[Convert]::ToBase64String($secret)
+        }
+    } catch {
+        if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+        throw 'Не удалось запустить транспорт выбранного VPN-сервера.'
+    } finally { $process.Dispose() }
+}
+
+
+function Stop-SavedVpnUplinks {
+    param([string]$Root, $Record)
+    if (-not $Record) { return }
+    if ($Record.PSObject.Properties['Uplink']) { Stop-VpnUplink $Root $Record.Uplink }
+    if ($Record.PSObject.Properties['Pending']) { Stop-VpnUplink $Root $Record.Pending.Uplink }
+}
+
+function Complete-VpnHandover {
+    param([string]$Root, $Record, [string]$SelectedSlot)
+    if (-not $Record.PSObject.Properties['Pending']) { return }
+    if ($Record.Pending.Uplink.Slot -ceq $SelectedSlot) {
+        $retired = $Record.Uplink
+        foreach ($name in 'Uplink','ProfileId','ServerId','ServerName') { $Record.$name = $Record.Pending.$name }
+    } elseif ($Record.Uplink.Slot -ceq $SelectedSlot) { $retired = $Record.Pending.Uplink }
+    else { throw 'Текущее подключение VPN изменилось. Повторите попытку.' }
+    # The journal remains on disk until the inactive process has been stopped.
+    # On retry, read the controller's actual selection before retiring either side.
+    Stop-VpnUplink $Root $retired
+    $Record.PSObject.Properties.Remove('Pending')
+    Set-VpnEngineJson (Join-Path $Root 'connection.json') $Record
+}
+
+function Switch-ManagedVpnUplink {
+    param([string]$Root, $Running, [guid]$ProfileId, [string]$ServerId, [string]$Label, $Outbound)
+    $record = $Running.Record
+    if (-not $record.PSObject.Properties['Uplink']) {
+        throw 'Этот туннель запущен прежней версией менеджера. Один раз отключите и подключите VPN для смены серверов на ходу.'
+    }
+    $control = Get-VpnEngineJson (Join-Path $Root 'selector.json')
+    if (-not $control) { throw 'Не удалось прочитать настройки переключения. Переподключите VPN.' }
+    $process = [Diagnostics.Process]::GetProcessById([int]$record.ProcessId)
+    try {
+        $selected = Get-VpnSelectedSlot $process $control
+        Complete-VpnHandover $Root $record $selected
+        if ($selected -cne $record.Uplink.Slot) { throw 'Не удалось подтвердить активный сервер VPN. Переподключите VPN.' }
+        $slot = if ($selected -ceq 'left') { 'right' } else { 'left' }
+        $candidate = Start-VpnUplink $Root $control $slot $Outbound
+        $journaled = $false
+        try {
+            $next = [pscustomobject]@{
+                ProfileId=$ProfileId.ToString('N'); ServerId=$ServerId; ServerName=$Label; Uplink=$candidate
+            }
+            $record | Add-Member -NotePropertyName Pending -NotePropertyValue $next
+            Set-VpnEngineJson (Join-Path $Root 'connection.json') $record
+            $journaled = $true
+            try { $null = Measure-VpnUplink $Root $candidate }
+            catch {
+                try { $null = Measure-VpnUplink $Root $candidate 'https://www.gstatic.com/generate_204' }
+                catch { throw 'Новый VPN-сервер не ответил на проверку HTTPS.' }
+            }
+            Set-VpnSelectedSlot $process $control $slot
+        } catch {
+            $reason = $_.Exception.Message
+            if (-not $journaled) { Stop-VpnUplink $Root $candidate; throw $reason }
+            # A PUT can succeed even if its reply times out. Query the live
+            # router before deciding which process can safely be stopped.
+            try { $active = Get-VpnSelectedSlot $process $control }
+            catch { throw 'Не удалось подтвердить смену сервера. Повторите подключение или отключите VPN.' }
+            Complete-VpnHandover $Root $record $active
+            if ($active -cne $slot) { throw "$reason Выбор сервера сохранён." }
+            return
+        }
+        Complete-VpnHandover $Root $record $slot
+    } finally { $process.Dispose() }
+}
+
 function Start-ZapretManagedVpn {
     [CmdletBinding()]
     param(
@@ -684,35 +935,46 @@ function Start-ZapretManagedVpn {
     if ($ServerId -notmatch '^[a-z0-9._:-]{1,128}$') { throw 'Неизвестный идентификатор сервера VPN.' }
     $label = if ($ServerName.Length -le 96 -and $ServerName -notmatch '://|[\x00-\x1f]') { $ServerName } else { 'VPN' }
     Invoke-VpnEngineLock {
-        if (Get-ManagedVpnRecord) { throw 'Сначала отключите текущий VPN в приложении.' }
-        $core = Get-VpnCoreForOutbound $Outbound
-        $spec = Get-VpnEngineSpec $core
         $root = Initialize-VpnEngineRoot
+        Initialize-VpnSwitchTransport
+        $running = Get-ManagedVpnRecord
+        if ($running) {
+            Switch-ManagedVpnUplink $root $running $ProfileId $ServerId $label $Outbound
+            Get-ZapretManagedVpnState
+            return
+        }
         Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnProfiles.psm1') -ErrorAction Stop
         $routing = Get-ZapretVpnRouting
-        $binary = Install-VpnEngine $root $core
-        $null = Test-ZapretVpnEngineConfiguration -Binary $binary -Outbound $Outbound -Core $core -Routing $routing
-        $configuration = New-VpnCoreConfiguration $core $Outbound $routing
+        $binary = Install-VpnEngine $root SingBox
         $statePath = Join-Path $root 'connection.json'
+        $controlPath = Join-Path $root 'selector.json'
         $lastRecord = Get-VpnEngineJson $statePath
         if ($lastRecord) {
+            Stop-SavedVpnUplinks $root $lastRecord
             if ($lastRecord.PSObject.Properties['InterfaceGuid']) { Clear-ManagedTunnelRoutes ([string]$lastRecord.InterfaceGuid) }
             if ($lastRecord.PSObject.Properties['WeakHostSnapshot']) { Restore-XrayWeakHostSnapshot @($lastRecord.WeakHostSnapshot) }
             [IO.File]::Delete($statePath)
         }
+        [IO.File]::Delete($controlPath)
         Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Network.psm1') -ErrorAction Stop
         if ((Get-ZapretVpnState).Connected) { throw 'Отключите другой активный VPN перед запуском нового туннеля.' }
-        Initialize-VpnProcessApi
-        $weakHost = @()
-        if ($core -eq 'Xray') { $weakHost = @(Get-XrayWeakHostSnapshot) }
-        if ($weakHost.Count -gt 0) {
-            Set-VpnEngineJson $statePath @{ WeakHostSnapshot = $weakHost }
-        }
-        $process = $null
+        $control = New-VpnSlotControl
+        $configuration = New-VpnRouterConfiguration $root $control $routing
+        $process = $adapter = $uplink = $null
         $started = $false
-        $adapter = $null
         try {
-            $process = Invoke-VpnCoreInput $binary 'run' $configuration $core
+            Save-VpnSlotControl $controlPath $control
+            $uplink = Start-VpnUplink $root $control left $Outbound
+            Set-VpnEngineJson $statePath @{Uplink=$uplink}
+            $process = Invoke-VpnCoreInput $binary 'run' $configuration SingBox
+            $identity = [ZapretManager.VpnProcess]::Get($process.Id)
+            if (-not $identity -or $identity.Path -ine $binary) { throw 'Не удалось подтвердить запуск VPN-движка.' }
+            $session = @{
+                Core='SingBox'; EngineVersion=$script:engineVersion; ProcessId=$process.Id; Creation=[string]$identity.Creation
+                ProfileId=$ProfileId.ToString('N'); ServerId=$ServerId; ServerName=$label; Uplink=$uplink
+            }
+            Set-VpnEngineJson $statePath $session
+            if ((Get-VpnSelectedSlot $process $control) -cne 'left') { throw 'Не удалось подтвердить сервер VPN.' }
             for ($attempt = 0; $attempt -lt 45; $attempt++) {
                 if ($process.HasExited) { break }
                 $adapter = Get-NetAdapter -Name $script:interfaceName -IncludeHidden -ErrorAction SilentlyContinue |
@@ -725,25 +987,22 @@ function Start-ZapretManagedVpn {
                 Start-Sleep -Milliseconds 300
             }
             if (-not $started) { throw 'VPN-движок не смог поднять сетевой туннель Windows.' }
-            $identity = [ZapretManager.VpnProcess]::Get($process.Id)
-            if (-not $identity -or $identity.Path -ine $binary) { throw 'Не удалось подтвердить запуск VPN-движка.' }
-            Set-VpnEngineJson $statePath @{
-                Core = $core; EngineVersion = $spec.Version; ProcessId = $process.Id; Creation = [string]$identity.Creation
-                ProfileId = $ProfileId.ToString('N'); ServerId = $ServerId; ServerName = $label
-                InterfaceGuid = [string]$adapter.InterfaceGuid; WeakHostSnapshot = $weakHost
-            }
+            $session.InterfaceGuid = [string]$adapter.InterfaceGuid
+            Set-VpnEngineJson $statePath $session
         } catch {
-            if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+            if ($null -ne $process -and -not $process.HasExited) { $process.Kill(); $null=$process.WaitForExit(5000) }
             if ($null -eq $process -or $process.HasExited) {
+                Stop-VpnUplink $root $uplink
                 if ($adapter) { Clear-ManagedTunnelRoutes ([string]$adapter.InterfaceGuid) }
-                Restore-XrayWeakHostSnapshot $weakHost
                 [IO.File]::Delete($statePath)
+                [IO.File]::Delete($controlPath)
             }
             throw
         } finally { if ($null -ne $process) { $process.Dispose() } }
         Get-ZapretManagedVpnState
     }
 }
+
 
 function Stop-ZapretManagedVpn {
     [CmdletBinding()]
@@ -755,12 +1014,15 @@ function Stop-ZapretManagedVpn {
         $root = Initialize-VpnEngineRoot
         $statePath = Join-Path $root 'connection.json'
         $saved = Get-VpnEngineJson $statePath
+        Initialize-VpnProcessApi
         $current = Get-ManagedVpnRecord
         if ($current) {
             $record = $current.Record
             if (-not [ZapretManager.VpnProcess]::Stop([int]$record.ProcessId, $current.Path, [long]$record.Creation) -and
                 (Get-ManagedVpnRecord)) { throw 'Windows не удалось остановить VPN-движок.' }
         }
+        Stop-SavedVpnUplinks $root $saved
+        [IO.File]::Delete((Join-Path $root 'selector.json'))
         if ($saved -and $saved.PSObject.Properties['InterfaceGuid']) {
             Clear-ManagedTunnelRoutes ([string]$saved.InterfaceGuid)
             Clear-DnsClientCache -ErrorAction SilentlyContinue
@@ -773,6 +1035,6 @@ function Stop-ZapretManagedVpn {
     }
 }
 
-Export-ModuleMember -Function Get-ZapretManagedVpnState, Start-ZapretManagedVpn,
+Export-ModuleMember -Function Get-ZapretManagedVpnState, Start-ZapretManagedVpn, Measure-ZapretActiveVpnLatency,
     Stop-ZapretManagedVpn, Test-ZapretVpnEngineConfiguration, New-ZapretVpnEngineConfiguration,
     New-ZapretVpnProbeConfiguration, Invoke-ZapretVpnProbeEngines

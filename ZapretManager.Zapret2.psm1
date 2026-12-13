@@ -39,6 +39,32 @@ function Get-Zapret2InstallPath {
     Join-Path $programFiles "Zapret Manager\zapret2-flowseal-$script:version"
 }
 
+function Get-Zapret2ReleaseRecord {
+    param([string]$Directory)
+    $marker = Join-Path $Directory '.flowseal-release.json'
+    if (-not [IO.File]::Exists($marker)) { return }
+    Assert-Zapret2ProtectedItem $marker
+    if ([IO.FileInfo]::new($marker).Length -gt 128KB) { throw 'Слишком большой файл версии Zapret 2.' }
+    $record = [IO.File]::ReadAllText($marker) | ConvertFrom-Json -ErrorAction Stop
+    if ($record.Version -cnotmatch '\A2\.\d{1,6}\.\d{1,6}\z' -or $record.Digest -cnotmatch '\Asha256:[a-f0-9]{64}\z' -or
+        -not $record.Files) { throw 'Некорректное описание установленной версии Flowseal Zapret 2.' }
+    $record
+}
+
+function Get-Zapret2InstalledVersion {
+    $directory = Get-Zapret2InstallPath
+    if (-not [IO.File]::Exists((Join-Path $directory 'bin\winws2.exe'))) { return }
+    try {
+        Assert-Zapret2Location $directory (Get-Zapret2InstallPath)
+        $record = Get-Zapret2ReleaseRecord $directory
+    } catch {
+        # Keep unrelated pages usable. The installer still rejects invalid metadata.
+        return 'Не определена'
+    }
+    if ($record) { return $record.Version }
+    $script:version
+}
+
 function Get-Zapret2LegacyPath {
     $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
     Join-Path $programFiles 'Zapret Manager\zapret2-1.0.8'
@@ -95,7 +121,7 @@ function Get-Zapret2RepairItems {
             if ($digest -ine $files[$relative]) {
                 if ($AllowReplacement) { $relative; continue }
                 if ($Legacy) { throw "В прежней установке Zapret 2 изменён $relative. Остановите прежний движок и выберите Flowseal Zapret 2 во вкладке «Тесты»." }
-                if ($CheckProtection) { throw "Файл Flowseal Zapret 2 не прошёл проверку SHA-256: $relative. Остановите Zapret 2 и нажмите «Проверить установку» во вкладке «Обновления»." }
+                if ($CheckProtection) { throw "Файл Flowseal Zapret 2 не прошёл проверку SHA-256: $relative. Остановите Zapret 2 и нажмите «Обновить» во вкладке «Обновления»." }
                 throw "Файл из встроенного архива Flowseal Zapret 2 не прошёл проверку SHA-256: $relative"
             }
         }
@@ -171,6 +197,84 @@ function Expand-Zapret2Package {
     Assert-Zapret2Files $Destination -VerifyArchive
 }
 
+function Expand-FlowsealZapret2Release {
+    param([string]$Archive, [string]$Destination, $Release)
+
+    # Only import regular files at explicitly supported locations. Runtime hashes
+    # and the parser's command allowlist always come from the manager itself.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    $prefix = "zapret-discord-youtube-$($Release.Version)/"
+    $content = [ordered]@{}
+    try {
+        foreach ($directory in 'bin', 'lua', 'lists', 'utils') {
+            [void][IO.Directory]::CreateDirectory((Join-Path $Destination $directory))
+        }
+        $total = 0L
+        foreach ($entry in $zip.Entries) {
+            $entryName = $entry.FullName.Replace('\', '/')
+            if (-not $entryName.StartsWith($prefix, [StringComparison]::Ordinal)) { continue }
+            $name = $entryName.Substring($prefix.Length)
+            if ($name -notmatch '\A(?:(bin|lua|lists)/[A-Za-z0-9._-]+|general(?: \([A-Z0-9 -]+\))?\.bat)\z') { continue }
+            $relative = $name.Replace('/', '\')
+            if (-not $script:files.Contains($relative) -and $relative -notlike '*.bat') {
+                if ($name -match '^(bin|lua)/') { throw 'В новом выпуске изменён состав движка. Обновите Zapret Manager.' }
+                continue
+            }
+            $total += $entry.Length
+            if ($entry.Length -gt 16MB -or $total -gt 64MB -or $content.Count -ge 256 -or $content.Contains($relative) -or
+                ($relative -like '*.bat' -and $entry.Length -gt 1MB)) { throw 'Недопустимый состав архива Flowseal.' }
+            $target = Join-Path $Destination $relative
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
+            $content[$relative] = (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        }
+    } finally { $zip.Dispose() }
+    foreach ($name in $script:files.Keys) {
+        if (-not $content.Contains($name)) { throw "Новый пакет не содержит $name. Обновите Zapret Manager." }
+        if ($name -match '^(bin|lua)\\' -and $content[$name] -ine $script:files[$name]) {
+            throw "В новом пакете изменён $name. Для проверки этой версии требуется обновление Zapret Manager."
+        }
+    }
+    foreach ($name in $script:userLists.Keys) {
+        [IO.File]::WriteAllLines((Join-Path $Destination $name), [string[]]$script:userLists[$name], [Text.Encoding]::ASCII)
+    }
+    Assert-Zapret2Files $Destination
+    foreach ($name in @($content.Keys | Where-Object { $_ -like '*.bat' -and $content[$_] -ine $script:files[$_] })) {
+        $path = Join-Path $Destination $name
+        try {
+            $text = ConvertTo-ZapretImportedProfile $Destination $name ([IO.File]::ReadAllText($path))
+            [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+            $content[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        } catch { throw "Стратегия $name требует более новой версии Zapret Manager." }
+    }
+    $record = @{ Version=$Release.Version; Digest=$Release.Digest; Files=$content }
+    [IO.File]::WriteAllText((Join-Path $Destination '.flowseal-release.json'), ($record | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    $content
+}
+
+function Get-FlowsealZapret2Changes {
+    param([string]$Directory, $Content, $Previous)
+    foreach ($name in $Content.Keys) {
+        if ($name -match '^(bin|lua)\\') { continue }
+        $path = Join-Path $Directory $name
+        if (-not [IO.File]::Exists($path)) {
+            # Loading a custom IPSet consumes the backup; keep that state across updates.
+            if ($name -ne 'lists\ipset-all.txt.backup') { $name }
+            continue
+        }
+        Assert-Zapret2ProtectedItem $path
+        $expected = $script:files[$name]
+        if ($Previous) {
+            $property = $Previous.Files.PSObject.Properties[$name]
+            $expected = if ($property) { $property.Value }
+        }
+        # User-edited lists and profiles survive updates, even under stock names.
+        if ($expected -and $Content[$name] -ine $expected -and
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ieq $expected) { $name }
+    }
+    '.flowseal-release.json'
+}
+
 function Copy-Zapret2LegacyUserLists {
     param([string]$Destination)
     $legacy = Get-Zapret2LegacyPath
@@ -207,7 +311,8 @@ function Assert-Zapret2StoppedForRepair {
 }
 
 function Repair-Zapret2Files {
-    param([string]$Destination, [string]$Package, [string[]]$Items, [string]$BackupDirectory, [switch]$AllowReplacement)
+    param([string]$Destination, [string]$Package, [string[]]$Items, [string]$BackupDirectory, [switch]$AllowReplacement,
+        [switch]$ReleaseUpdate, [scriptblock]$OnInstalled)
 
     Assert-Zapret2StoppedForRepair $Destination
     [void][IO.Directory]::CreateDirectory($BackupDirectory)
@@ -222,8 +327,8 @@ function Repair-Zapret2Files {
                 if ([IO.Directory]::Exists($target)) { Assert-Zapret2ProtectedItem $target; continue }
                 [void][IO.Directory]::CreateDirectory($target)
             } elseif ([IO.File]::Exists($target)) {
-                # Only immutable, manifest-pinned runtime files can be overwritten.
-                if ($relative -notmatch '^(bin|lua)\\' -or -not $script:files.Contains($relative)) { continue }
+                # A release update may also replace unmodified stock files selected above.
+                if (-not $ReleaseUpdate -and ($relative -notmatch '^(bin|lua)\\' -or -not $script:files.Contains($relative))) { continue }
                 Assert-Zapret2ProtectedItem $target
                 if (-not $AllowReplacement) {
                     if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ine $script:files[$relative]) {
@@ -241,6 +346,7 @@ function Repair-Zapret2Files {
         Assert-Zapret2Package $Destination
         $stillMissing = @(Get-Zapret2RepairItems $Destination -CheckProtection -IncludeDefaults)
         if ($stillMissing.Count) { throw 'Не все комплектные файлы оказались на месте после восстановления.' }
+        if ($OnInstalled) { & $OnInstalled }
     } catch {
         $problem = $_
         $rollbackErrors = @()
@@ -262,7 +368,7 @@ function Repair-Zapret2Files {
 
 function Install-Zapret2Package {
     [CmdletBinding()]
-    param([switch]$Repair)
+    param([switch]$Repair, $Release, [scriptblock]$BeforeInstall, [scriptblock]$OnInstalled)
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Встроенной версии Zapret 2 требуется 64-разрядная Windows.' }
     $destination = Get-Zapret2InstallPath
     $parent = [IO.Path]::GetDirectoryName($destination)
@@ -278,22 +384,40 @@ function Install-Zapret2Package {
     $stage = $null
     try {
         $existing = [IO.Directory]::Exists($destination)
-        if ($existing) {
+        $previous = if ($existing) {
             Assert-Zapret2Location $destination (Get-Zapret2InstallPath)
+            Get-Zapret2ReleaseRecord $destination
+        }
+        if ($Release -and ($Release.Product -cne 'Zapret2' -or $Release.Version -cnotmatch '\A2\.\d{1,6}\.\d{1,6}\z' -or
+            $Release.Tag.TrimStart('v') -cne $Release.Version -or -not $Release.InstallSupported -or
+            [version]$Release.Version -le [version]$script:version -or
+            ($previous -and [version]$Release.Version -lt [version]$previous.Version))) { throw 'Недопустимый выпуск Flowseal Zapret 2.' }
+        if ($existing) {
             $items = @(Get-Zapret2RepairItems $destination -CheckProtection -IncludeDefaults -AllowReplacement:$Repair)
-            if (-not $items.Count) { return $destination }
+            if (-not $items.Count -and -not $Release) { return $destination }
         }
         $stage = Join-Path $parent ('.install-' + [guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($stage)
         Assert-Zapret2ProtectedItem $stage
         $archive = Join-Path $stage 'windows.zip'
-        if (-not (Save-ZapretBundledAsset -Product Zapret2 -Tag $script:version -ExpectedSha256 $script:archiveHash -Destination $archive)) {
-            throw 'Встроенный архив Flowseal Zapret 2 не найден.'
-        }
         $package = Join-Path $stage 'package'
-        Expand-Zapret2Package -Archive $archive -Destination $package
+        if ($Release) {
+            Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Releases.psm1') -ErrorAction Stop
+            Save-FlowsealArchive -Release $Release -Destination $archive | Out-Null
+            $content = Expand-FlowsealZapret2Release $archive $package $Release
+            if ($existing) {
+                $changes = @(Get-FlowsealZapret2Changes $destination $content $previous | Where-Object { $_ -notin $items })
+                $items += $changes
+            }
+        } else {
+            if (-not (Save-ZapretBundledAsset -Product Zapret2 -Tag $script:version -ExpectedSha256 $script:archiveHash -Destination $archive)) {
+                throw 'Встроенный архив Flowseal Zapret 2 не найден.'
+            }
+            Expand-Zapret2Package -Archive $archive -Destination $package
+        }
         if ($existing) {
-            Repair-Zapret2Files $destination $package $items (Join-Path $stage 'backups') -AllowReplacement:$Repair
+            if ($BeforeInstall) { & $BeforeInstall }
+            Repair-Zapret2Files $destination $package $items (Join-Path $stage 'backups') -AllowReplacement:$Repair -ReleaseUpdate:([bool]$Release) -OnInstalled $OnInstalled
         } else {
             Copy-Zapret2LegacyUserLists $package
             Assert-Zapret2Files $package -CheckProtection
@@ -312,5 +436,5 @@ function Install-Zapret2Package {
     }
 }
 
-Export-ModuleMember -Function Get-Zapret2WindowsFileHashes, Get-Zapret2InstallPath, Get-Zapret2LegacyPath,
+Export-ModuleMember -Function Get-Zapret2InstalledVersion, Get-Zapret2WindowsFileHashes, Get-Zapret2InstallPath, Get-Zapret2LegacyPath,
     Assert-Zapret2Package, Assert-Zapret2LegacyPackage, Install-Zapret2Package

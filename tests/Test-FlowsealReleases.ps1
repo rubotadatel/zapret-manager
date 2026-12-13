@@ -42,7 +42,16 @@ $module = Import-Module (Join-Path $root 'ZapretManager.Releases.psm1') -Force -
         throw 'An explicit 2.x tag must direct users to Zapret 2 without offering classic installation.'
     }
 
+    $release = Get-FlowsealRelease -Product Zapret2
+    if ($release.Product -cne 'Zapret2' -or $release.Tag -cne '2.0.0' -or $release.InstallSupported -ne ($arch -ne 'ARM64')) {
+        throw 'Zapret 2 must accept the modern ZIP with a verified digest.'
+    }
+
     $script:latest = $script:classic
+    $script:lookups.Clear()
+    $release = Get-FlowsealRelease -Product Zapret2
+    if ($release.Tag -cne '2.0.0' -or $script:lookups.Count -ne 2) { throw 'Zapret 2 must not install a newer classic release.' }
+
     $script:lookups.Clear()
     $release = Get-FlowsealRelease -Product Zapret
     if ($release.Tag -cne '1.10.4' -or $script:lookups.Count -ne 1 -or $script:lookups[0] -cne "$script:endpoint/latest") {

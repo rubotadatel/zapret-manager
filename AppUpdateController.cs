@@ -49,7 +49,7 @@ public sealed class ZapretUpdateController : IDisposable
 
     private static string ComponentPreference(string product)
     {
-        if (product != "Zapret" && product != "TgWsProxy") throw new ArgumentOutOfRangeException("product");
+        if (product != "Zapret2" && product != "TgWsProxy") throw new ArgumentOutOfRangeException("product");
         return product;
     }
 

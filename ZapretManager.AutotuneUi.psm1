@@ -34,7 +34,61 @@ function Update-ZmAutotunePrompt {
     $Operation.CheckProcess = [Diagnostics.Process]::Start($options)
 }
 
-function Show-ZmAutotuneOutcome {
+$script:selectedAutotuneTargets = @('Video','Voice')
+
+function New-ZmAutotuneTargetDialog {
+    param($Owner)
+    $form = [Windows.Markup.XamlReader]::Parse(@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    Title="Автоподбор и генерация" Width="480" SizeToContent="Height" ResizeMode="NoResize"
+    FontFamily="Segoe UI" FontSize="13" WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="22,20">
+    <TextBlock Text="Что должно работать?" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,14"/>
+    <StackPanel Name="Targets">
+      <CheckBox Tag="Video" Content="Видео YouTube" Margin="0,0,0,4"/>
+      <TextBlock Text="Откроется ролик в Edge или Chrome. Оставьте его видимым." TextWrapping="Wrap" Margin="19,0,0,12"/>
+      <CheckBox Tag="Discord" Content="Discord · чат и подключение" Margin="0,0,0,12"/>
+      <CheckBox Tag="Images" Content="Изображения Discord" Margin="0,0,0,12"/>
+      <CheckBox Tag="Voice" Content="Голос Discord" Margin="0,0,0,4"/>
+      <TextBlock Text="Понадобится собеседник. Подтвердите в окне проверки, слышите ли вы друг друга." TextWrapping="Wrap" Margin="19,0,0,16"/>
+    </StackPanel>
+    <TextBlock Text="Менеджер сравнит подключение со стратегиями и без них. Он включит профиль, который пройдёт все выбранные проверки дважды. При отмене вернётся прежнее состояние." TextWrapping="Wrap"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+      <Button Name="Cancel" Content="Отмена" IsCancel="True" Padding="14,7" Margin="0,0,8,0"/>
+      <Button Name="Start" Content="Начать подбор" IsDefault="True" Padding="14,7"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
+'@)
+    $form.Owner = $Owner
+    foreach ($name in 'Start','Cancel') {
+        $key = if ($name -eq 'Start') { 'PrimaryButton' } else { 'ActionButton' }
+        $form.FindName($name).Style = $Owner.TryFindResource($key)
+    }
+    if (Get-Command Set-ManagerDialogTheme -ErrorAction SilentlyContinue) { Set-ManagerDialogTheme $form }
+    $boxes = @($form.FindName('Targets').Children | Where-Object { $_ -is [Windows.Controls.CheckBox] })
+    $button = $form.FindName('Start')
+    $changed = { $button.IsEnabled = $true -in $boxes.IsChecked }.GetNewClosure()
+    foreach ($box in $boxes) {
+        $box.IsChecked = $box.Tag -in $script:selectedAutotuneTargets
+        $box.Add_Checked($changed)
+        $box.Add_Unchecked($changed)
+    }
+    & $changed
+    $button.Add_Click({ param($sender) [Windows.Window]::GetWindow($sender).DialogResult = $true })
+    $form
+}
+
+function Show-ZmAutotuneTargets {
+    param($Owner)
+    $form = New-ZmAutotuneTargetDialog $Owner
+    if ($form.ShowDialog() -ne $true) { return }
+    $script:selectedAutotuneTargets = @($form.FindName('Targets').Children |
+        Where-Object { $_ -is [Windows.Controls.CheckBox] -and $_.IsChecked } | ForEach-Object Tag)
+    $script:selectedAutotuneTargets -join ','
+}
+
+function New-ZmAutotuneOutcomeDialog {
     param($Owner, $Summary)
 
     $form = [Windows.Markup.XamlReader]::Parse(@'
@@ -48,6 +102,8 @@ function Show-ZmAutotuneOutcome {
       <DataGrid.Columns>
         <DataGridTextColumn Header="Профиль" Binding="{Binding Profile}" Width="2*"/>
         <DataGridTextColumn Header="Видео YouTube" Binding="{Binding Video}" Width="*"/>
+        <DataGridTextColumn Header="Discord" Binding="{Binding Discord}" Width="*"/>
+        <DataGridTextColumn Header="Изображения" Binding="{Binding Images}" Width="*"/>
         <DataGridTextColumn Header="Голос Discord" Binding="{Binding Voice}" Width="*"/>
       </DataGrid.Columns>
       <DataGrid.RowDetailsTemplate>
@@ -58,6 +114,13 @@ function Show-ZmAutotuneOutcome {
 </Window>
 '@)
     $form.Owner = $Owner
+    if (Get-Command Set-ManagerDialogTheme -ErrorAction SilentlyContinue) { Set-ManagerDialogTheme $form }
+    $goals = @('Video','Voice')
+    if ($Summary.PSObject.Properties['Targets']) { $goals = @($Summary.Targets) }
+    foreach ($column in $form.FindName('Results').Columns) {
+        $property = $column.Binding.Path.Path
+        if ($property -ne 'Profile' -and $property -notin $goals) { $column.Visibility = 'Collapsed' }
+    }
     $form.FindName('SummaryText').Text = (@($Summary.Message,$Summary.Error) | Where-Object { $_ }) -join ' '
     $labels = @{ Pass = 'Прошёл'; Fail = 'Сбой'; Unknown = 'Не проверен' }
     $items = [Collections.Generic.List[object]]::new()
@@ -66,12 +129,13 @@ function Show-ZmAutotuneOutcome {
         if (-not $field) { continue }
         foreach ($candidate in @($field.Value)) {
             if (-not $candidate) { continue }
-            $row = @{ Profile = ''; Video = 'Не проверен'; Voice = 'Не проверен'; Detail = '' }
+            $row = @{ Profile = ''; Detail = '' }
             $name = $candidate.PSObject.Properties['Profile']
             if ($name) { $row.Profile = [string]$name.Value }
             if ($section -eq 'Baseline') { $row.Profile = 'Без профиля' }
             elseif ($section -eq 'Final') { $row.Profile = 'Итог · ' + $row.Profile }
-            $details = foreach ($kind in 'Video','Voice') {
+            $details = foreach ($kind in $goals) {
+                $row[$kind] = 'Не проверен'
                 $probe = $candidate.PSObject.Properties[$kind]
                 if (-not $probe -or -not $probe.Value) { continue }
                 $detail = $probe.Value.PSObject.Properties['Detail']
@@ -97,17 +161,21 @@ function Show-ZmAutotuneOutcome {
             if (-not $pair) { continue }
             $label = 'Сборка · ' + $pair.VideoProfile + ' + ' + $pair.VoiceProfile
             $trial = $pair.PSObject.Properties['Trial']
-            $video = $voice = ''
-            if ($trial -and $trial.Value) {
-                $video = $labels[[string]$trial.Value.Video.Status]
-                $voice = $labels[[string]$trial.Value.Voice.Status]
+            $row = @{ Profile = $label; Detail = (@($pair.Profile,$pair.Detail) | Where-Object { $_ }) -join ' · ' }
+            foreach ($kind in $goals) {
+                $row[$kind] = if ($trial -and $trial.Value) { $labels[[string]$trial.Value.$kind.Status] } else { '' }
             }
-            $items.Add([pscustomobject]@{ Profile = $label; Video = $video; Voice = $voice
-                Detail = (@($pair.Profile,$pair.Detail) | Where-Object { $_ }) -join ' · ' })
+            $items.Add([pscustomobject]$row)
         }
     }
     $form.FindName('Results').ItemsSource = $items
+    $form
+}
+
+function Show-ZmAutotuneOutcome {
+    param($Owner, $Summary)
+    $form = New-ZmAutotuneOutcomeDialog $Owner $Summary
     [void]$form.ShowDialog()
 }
 
-Export-ModuleMember -Function Update-ZmAutotunePrompt, Show-ZmAutotuneOutcome
+Export-ModuleMember -Function Update-ZmAutotunePrompt, Show-ZmAutotuneOutcome, Show-ZmAutotuneTargets

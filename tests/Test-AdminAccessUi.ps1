@@ -34,7 +34,7 @@ $script:startupComponentCheckPending = $false
 $script:adminAccessTask = $null
 $script:adminAccessError = ''
 $script:appUpdateInstallTask = $null
-$script:autoUpdateControls = @{ Zapret = @{ IsChecked=$true }; TgWsProxy = @{ IsChecked=$true } }
+$script:autoUpdateControls = @{ Zapret2 = @{ IsChecked=$true }; TgWsProxy = @{ IsChecked=$true } }
 $UpdateController = [object]::new()
 function Start-ZapretSiteMonitorUi { param($Window) }
 function Start-ManagerAction { param($Action,[switch]$AutomaticStartupCheck) }
@@ -47,7 +47,7 @@ function Click-Request {
 Click-Request
 if ($AdminSession.Requests -ne 1 -or $controls.AdminAccessPanel.Visibility -ne 'Visible' -or
     $controls.RequestAdminAccessButton.IsEnabled -or -not $startupComponentCheckPending) { throw 'Duplicate or missing initial request.' }
-if ((Test-AutomaticComponentUpdate Zapret) -or -not (Test-AutomaticComponentUpdate TgWsProxy)) { throw 'Pending rights were treated as granted.' }
+if ((Test-AutomaticComponentUpdate Zapret2) -or -not (Test-AutomaticComponentUpdate TgWsProxy)) { throw 'Pending rights were treated as granted.' }
 $AdminSession.StatusMessage = 'Windows отклонила запрос.'
 $AdminSession.Completion.SetResult($false)
 Update-AdminAccess
@@ -68,7 +68,7 @@ $AdminSession.IsConnected = $true
 $AdminSession.Completion.SetResult($true)
 Update-AdminAccess
 if ($controls.AdminAccessPanel.Visibility -ne 'Collapsed' -or $controls.AdminAccessReady.Visibility -ne 'Visible' -or
-    -not (Test-AutomaticComponentUpdate Zapret)) { throw 'Granted access was not reflected in the UI and update queue.' }
+    -not (Test-AutomaticComponentUpdate Zapret2)) { throw 'Granted access was not reflected in the UI and update queue.' }
 $AdminSession.IsConnected = $false
 $AdminSession.StatusMessage = 'Соединение с помощником прервано.'
 Update-AdminAccess

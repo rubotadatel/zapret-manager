@@ -433,15 +433,95 @@ function Protect-VpnServerCache {
     $encrypted
 }
 
+function ConvertTo-VpnIdentityValue {
+    param([object]$Value, [int]$Depth = 0)
+    if ($Depth -gt 24) { throw 'Слишком много вложенных настроек VPN.' }
+    if ($Value -is [array]) {
+        $items = [object[]]::new($Value.Length)
+        for ($i=0; $i -lt $items.Length; $i++) { $items[$i] = ConvertTo-VpnIdentityValue $Value[$i] ($Depth + 1) }
+        return ,$items
+    }
+    if ($Value -is [Collections.IDictionary]) { $map = $Value }
+    elseif ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $map = @{}
+        foreach ($property in $Value.PSObject.Properties) { $map[$property.Name] = $property.Value }
+    } else { return $Value }
+    $keys = [string[]]@($map.psbase.Keys)
+    [Array]::Sort($keys, [StringComparer]::Ordinal)
+    $ordered = [ordered]@{}
+    foreach ($key in $keys) { $ordered[$key] = ConvertTo-VpnIdentityValue $map[$key] ($Depth + 1) }
+    $ordered
+}
+
+function Get-VpnServerIdentity {
+    param($Server)
+    # Include the complete outbound, including credentials and ordered arrays.
+    # Only mapping key order can change across JSON and PowerShell representations.
+    $value = ConvertTo-VpnIdentityValue $Server.Outbound
+    ConvertTo-Json -InputObject $value -Compress -Depth 24 -ErrorAction Stop -WarningAction Stop
+}
+
+function Sync-VpnServerIds {
+    param([object[]]$Previous, [object[]]$Servers)
+    $known = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $reserved = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $Previous) {
+        $key = Get-VpnServerIdentity $entry
+        if (-not $known.ContainsKey($key)) { $known[$key] = [Collections.Generic.List[object]]::new() }
+        $known[$key].Add($entry)
+        [void]$reserved.Add($entry.Id)
+    }
+    $pending = [Collections.Generic.List[object]]::new()
+    $updated = foreach ($entry in $Servers) {
+        $copy = Convert-VpnServer $entry
+        $key = Get-VpnServerIdentity $copy
+        $candidates = if ($known.ContainsKey($key)) { ,$known[$key] }
+        $match = $null
+        if ($null -ne $candidates -and $candidates.Count) {
+            foreach ($prior in $candidates) {
+                if ($prior.Name -ceq $copy.Name) { $match = $prior; break }
+            }
+        }
+        if ($match) {
+            $copy.Id = $match.Id
+            [void]$candidates.Remove($match)
+        } else {
+            $pending.Add([pscustomobject]@{Server=$copy; Candidates=$candidates})
+        }
+        $copy
+    }
+    # Reserve exact-name matches before assigning renamed duplicates. Each
+    # previous ID can be consumed once, even when aliases share the same exit.
+    foreach ($item in $pending) {
+        if ($null -ne $item.Candidates -and $item.Candidates.Count) {
+            $item.Server.Id = $item.Candidates[0].Id
+            $item.Candidates.RemoveAt(0)
+        } elseif ($reserved.Contains($item.Server.Id)) {
+            $item.Server.Id = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+        }
+    }
+    $updated
+}
+
 function Save-ZapretVpnServers {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Servers)
 
-    $text = ConvertTo-VpnServerCacheText $Servers
+    if ($Servers.Count -gt 500) { throw 'В подписке больше 500 VPN-серверов.' }
+    if ($Servers.Count -eq 0) { throw 'Подписка не вернула доступных серверов. Сохранённый список оставлен без изменений.' }
     $path = Get-VpnStorePath
     Invoke-VpnStore $path {
         $profiles = @(Read-VpnStore $path)
         $profile = Find-VpnProfile $profiles $Id
+        $previous = @()
+        if ($profile.ServerCache) {
+            try {
+                $cached = Convert-VpnSecret $profile.ServerCache $profile.Id Servers -Decrypt
+                $previous = ConvertFrom-Json -InputObject $cached -ErrorAction Stop
+            } catch { $previous = @() }
+        }
+        $updated = Sync-VpnServerIds $previous $Servers
+        $text = ConvertTo-VpnServerCacheText @($updated)
         $profile.ServerCache = Protect-VpnServerCache $text $profile.Id
         Write-VpnStore $path $profiles
     }

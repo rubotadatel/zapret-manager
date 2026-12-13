@@ -3,6 +3,7 @@ Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Core.psm1') -ErrorAction S
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Service.psm1') -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Profiles.psm1') -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Offline.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorAction Stop
 
 $script:runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $script:proxyName = 'TgWsProxy'
@@ -125,6 +126,12 @@ function Get-ZapretManagerHomeState {
                 Path = $state.Zapret1Path
                 Managed = Test-ZapretPackageLocation $state.Zapret1Path
             }
+            Zapret2 = [pscustomobject]@{
+                Installed = [bool]$state.Zapret2Path
+                Version = $state.Zapret2Version
+                Path = $state.Zapret2Path
+                Managed = [bool]$state.Zapret2Path
+            }
             TgWsProxy = $tg
         }
         Zapret = [pscustomobject]@{
@@ -242,7 +249,7 @@ function Get-ZapretManagerReleaseOffers {
 
     if (-not $BundledOnly) { Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Releases.psm1') -ErrorAction Stop }
     $home = Get-ZapretManagerHomeState
-    foreach ($product in @('Zapret', 'TgWsProxy')) {
+    foreach ($product in @('Zapret2', 'TgWsProxy')) {
         $installed = $home.Packages.$product
         $bundled = Get-ZapretBundledRelease -Product $product
         if ($BundledOnly -and -not $bundled) { continue }
@@ -390,7 +397,9 @@ function Get-SafeZapretArchive {
 function Move-ZapretPackageToArchive {
     param([string]$Path)
 
-    if (-not (Test-ZapretPackageLocation $Path)) { return }
+    $flowseal2 = $Path -ieq (Get-Zapret2InstallPath)
+    if (-not $flowseal2 -and -not (Test-ZapretPackageLocation $Path)) { return }
+    if ($flowseal2) { Assert-Zapret2Package $Path }
     $driver = Get-RegistryString 'HKLM:\SYSTEM\CurrentControlSet\Services\WinDivert' 'ImagePath'
     $archive = Get-SafeZapretArchive
     $name = (Split-Path -Leaf $Path) + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
@@ -691,6 +700,95 @@ function Remove-ManagedZapret {
     }
 }
 
+function Remove-ManagedZapret2 {
+    $state = Get-ZapretState
+    $root = Get-Zapret2InstallPath
+    if (-not [IO.Directory]::Exists($root)) { return }
+    Assert-Zapret2Package $root
+    $selected = $state.Engine -eq 'Zapret2' -and $state.InstallPath -ieq $root -and $state.ServiceCommand
+    if ($selected) {
+        if ($state.ServiceStatus -notin 'Running', 'Stopped') { throw 'Дождитесь завершения перехода службы Zapret 2.' }
+        Assert-ZapretTrustedServiceCommand $state.ServiceCommand $state.ActiveProfile
+    }
+    $removed = $false
+    try {
+        if ($selected) { Unregister-ZapretService; $removed = $true }
+        if (Get-ZapretStandaloneProcess $root) { throw 'Закройте запущенный отдельно Zapret 2 перед удалением.' }
+        Move-ZapretPackageToArchive $root
+    } catch {
+        if ($removed) { Register-ZapretService $state.ServiceCommand $state.ActiveProfile }
+        if ($selected -and $state.Running) { Set-ZapretServiceRunning $true $state.ActiveProfile }
+        throw
+    }
+}
+
+function Update-ManagedZapret2 {
+    param([string]$Tag, [switch]$Automatic, [ref]$CheckedRelease)
+    $state = Get-ZapretState
+    $root = Get-Zapret2InstallPath
+    $installed = $state.Zapret2Version
+    if ($Automatic -and (-not $installed -or $Tag -cnotmatch '\Av?2\.\d{1,6}\.\d{1,6}\z')) { return }
+    Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Releases.psm1') -ErrorAction Stop
+    $online = $true
+    try {
+        $offer = Get-FlowsealRelease -Product Zapret2
+        if ($Automatic -and $offer.Tag -cne $Tag) { return }
+    } catch {
+        if ($Automatic) { throw }
+        $online = $false
+        $offer = Get-ZapretBundledRelease -Product Zapret2
+    }
+    if (-not $offer.InstallSupported) { throw $offer.Note }
+    $newer = Compare-InstalledRelease $installed $offer.Version
+    if ($Automatic -and -not $newer) { return }
+    $bundled = Get-ZapretBundledRelease -Product Zapret2
+    if ($null -ne $CheckedRelease) {
+        $CheckedRelease.Value = [pscustomobject]@{
+            Product='Zapret2'; Version=$offer.Version; Tag=$offer.Tag; Url=$offer.Url; InstallSupported=$offer.InstallSupported
+            Bundled=($offer.Version -eq $bundled.Version); OnlineChecked=$online
+        }
+    }
+    $download = $newer -and [version]$offer.Version -gt [version]$bundled.Version
+    $selected = $state.Engine -eq 'Zapret2' -and $state.InstallPath -ieq $root -and $state.ServiceCommand
+    $transition = @{ Stopped = $false; Reconfigured = $false }
+    $options = @{ Repair = $true }
+    if ($download) { $options.Release = $offer }
+    if ($selected) {
+        $options.BeforeInstall = {
+            if ($state.ServiceStatus -notin 'Running', 'Stopped') { throw 'Дождитесь завершения перехода службы Zapret 2.' }
+            if ($state.Running) {
+                Assert-ZapretTrustedServiceCommand $state.ServiceCommand $state.ActiveProfile
+                Set-ZapretServiceRunning $false
+                $transition.Stopped = $true
+            }
+        }
+        $options.OnInstalled = {
+            $profile = Get-DefaultZapretProfile $root $state.ActiveProfile
+            $command = Get-ZapretServiceCommandLine $root $profile
+            if ($command -cne $state.ServiceCommand) {
+                $transition.Reconfigured = $true
+                Set-ZapretServiceCommand $command $profile
+                Set-ZapretProfileLabel $profile
+            }
+            if ($transition.Stopped) { Set-ZapretServiceRunning $true $profile }
+        }
+    }
+    try { Install-Zapret2Package @options | Out-Null }
+    catch {
+        $failure = $_
+        if ($transition.Reconfigured) {
+            Set-ZapretServiceCommand $state.ServiceCommand $state.ActiveProfile
+            Set-ZapretProfileLabel $state.ActiveProfile
+        }
+        if ($transition.Stopped) { Set-ZapretServiceRunning $true $state.ActiveProfile }
+        throw $failure
+    }
+    if (-not $online) { return 'GitHub недоступен. Файлы Zapret 2 проверены по встроенному пакету.' }
+    if (-not $installed) { return "Пакет Flowseal Zapret 2 $($offer.Version) установлен." }
+    if ($newer) { return "Zapret 2 обновлён до версии $($offer.Version)." }
+    "Установлена актуальная версия Zapret 2 $installed. Файлы проверены."
+}
+
 function Install-ZapretManagerRelease {
     param([ValidateSet('Zapret', 'TgWsProxy')][string]$Product, [string]$Tag, [switch]$Automatic)
 
@@ -717,4 +815,5 @@ function Install-ZapretManagerRelease {
 
 Export-ModuleMember -Function Open-ZapretMigrationFile, Get-ZapretManagerHomeState, Get-ZapretManagerReleaseOffers,
     Start-ManagedZapret, Stop-ManagedZapret, Start-ManagedTgWsProxy, Stop-ManagedTgWsProxy,
-    Install-ZapretManagerRelease, Install-ZapretClassicForSelection, Remove-ManagedZapret, Remove-ManagedTgWsProxy
+    Install-ZapretManagerRelease, Install-ZapretClassicForSelection, Remove-ManagedZapret, Remove-ManagedTgWsProxy,
+    Update-ManagedZapret2, Remove-ManagedZapret2

@@ -59,11 +59,11 @@ function Update-SiteMonitorChart {
     $reading = $Card.Panel.FindName('SiteReading')
     if ($null -ne $Sample.LatencyMs) {
         $reading.Text = if ($Sample.LatencyMs -lt 1) { '< 1 мс' } else { '{0:N0} мс' -f $Sample.LatencyMs }
-        $reading.Foreground = '#215A9C'
+        $reading.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'ManagerLink')
         $reading.ToolTip = 'HTTP {0}' -f $Sample.StatusCode
     } else {
         $reading.Text = if ($Sample.StatusCode) { 'HTTP {0}' -f $Sample.StatusCode } else { 'Нет ответа' }
-        $reading.Foreground = '#A3343F'
+        $reading.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'ManagerDanger')
         $reading.ToolTip = $Sample.Error
     }
 }

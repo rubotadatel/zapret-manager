@@ -46,6 +46,7 @@ function Update-AppUpdateControls {}
 function Set-VpnButtons {}
 
 $script:run = $script:appUpdateInstallTask = $script:lastAutotune = $null
+$script:releases = @{}
 $script:page = 'Tests'
 $script:vpnConnected = $script:failure = $false
 $portableExecutable = 'fixture.exe'
@@ -103,11 +104,25 @@ try {
     if (-not $install.Accepted -or $install.Arguments[1] -cne 'InstallZapret2' -or $install.Arguments.Count -ne 6 -or
         $controls.InstallZapret2Button.IsEnabled) { throw 'Standalone install did not use its dedicated broker route.' }
     $script:run = $null
+    $AdminSession.Fields[0] = 'RemoveZapret2'
+    $delete = Read-Route $AdminSession.Fields
+    if (-not $delete.Accepted -or $delete.Arguments[1] -cne 'RemoveZapret2') { throw 'Remove route missing.' }
+    $AdminSession.Fields[0] = 'AutoUpdateZapret2'
+    $AdminSession.Fields[3] = '2.0.1'
+    $auto = Read-Route $AdminSession.Fields
+    if (-not $auto.Accepted -or $auto.Arguments[7] -cne '2.0.1') { throw 'Automatic update route missing.' }
+    $AdminSession.Fields[3] = 'file.exe'
+    if ((Read-Route $AdminSession.Fields).Accepted) { throw 'Invalid tag accepted.' }
     $fixture.Zapret2Path = $root
     Update-ManagerStatus
-    if ($controls.InstallZapret2Button.Content -cne 'Проверить установку' -or $controls.HomeEngineTitle.Text -cne 'Zapret') {
+    if (-not $controls.RemoveZapret2Button.IsEnabled -or $controls.InstallZapret2Button.Content -cne 'Обновить' -or $controls.HomeEngineTitle.Text -cne 'Zapret') {
         throw 'Installing the alternate engine should keep the selected engine.'
     }
+    $controls.InstallZapret2Button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    $update = Read-Route $AdminSession.Fields
+    if (-not $update.Accepted -or $update.Arguments[1] -cne 'UpdateZapret2') { throw 'Update button bypassed the approved worker route.' }
+    $script:run = $null
+    Set-DashboardButtons
     Test-ClickRoute Zapret1
     Test-ClickRoute Zapret2
     $fixture.InstallPath = $root

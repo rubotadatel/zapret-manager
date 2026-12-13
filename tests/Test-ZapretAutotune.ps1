@@ -13,7 +13,7 @@ function Reset-Fixture([string[]]$Names, [string]$Status = 'Running', [string]$E
         Engine = $Engine; Binary = $binary; Names = $Names; Installed = $Status -ne 'Missing'; Running = $Status -eq 'Running'
         Label = if ($Status -eq 'Missing') { $null } else { 'old' }
         Command = if ($Status -eq 'Missing') { $null } else { '"C:\fixture\bin\' + $binary + '" old' }
-        Responses = @{}; Checks = [Collections.Generic.List[string]]::new()
+        Missing = @{}; Responses = @{}; Checks = [Collections.Generic.List[string]]::new()
         Seeds = @(); Trials = [Collections.Generic.List[string]]::new(); BadOriginal = $false; Stops = 0
         Process = $null; Composition = @{}; Control = $true; CancelOn = ''; ChangeRoute = $false; Plans = 0
     }
@@ -52,8 +52,9 @@ function Get-AutotunePlan {
     [pscustomobject]@{ InterfaceIndex = if ($fixture.ChangeRoute -and $fixture.Plans -gt 1) { 2 } else { 1 }; SourceAddress = '192.0.2.1' }
 }
 function Get-AutotuneMeasurements {
-    foreach ($probe in 'Control','YouTube','YouTubeThumbnail','DiscordGateway') {
-        [pscustomobject]@{ Probe = $probe; HostName = 'example.test'; Success = $fixture.Control }
+    $phase = if ($fixture.Process) { $fixture.Process } elseif ($fixture.Running) { 'final' } else { 'direct' }
+    foreach ($probe in 'Control','YouTube','YouTubeThumbnail','DiscordApi','DiscordGateway','DiscordCdn','DiscordMedia','DiscordExternal') {
+        [pscustomobject]@{ Probe = $probe; HostName = 'example.test'; Success = $fixture.Control -and $probe -notin $fixture.Missing[$phase] }
     }
 }
 function Read-ZapretProfileArguments([string]$InstallPath,[string]$Name) { $Name }
@@ -245,7 +246,53 @@ try {
     $outcome = Invoke-ZmAutotune
     Assert-Equal $outcome.Status Failed 'invalid original command rejected'
     Assert-Equal $fixture.Stops 0 'failed preflight must never stop service'
-    'Passed 14 offline autotune worker scenarios.'
+    # Every non-empty subset must be independently selectable.
+    $allGoals = @('Video','Discord','Images','Voice')
+    foreach ($mask in 1..15) {
+        $Targets = @(for ($index = 0; $index -lt $allGoals.Count; $index++) {
+            if ($mask -band (1 -shl $index)) { $allGoals[$index] }
+        })
+        Reset-Fixture @('only.bat') 'Stopped' 'Zapret2'
+        $fixture.Missing.direct = @('DiscordGateway','DiscordMedia')
+        Set-Pass 'only.bat'
+        Set-Pass 'Повторная проверка · only.bat'
+        $outcome = Invoke-ZmAutotune
+        Assert-Equal $outcome.Status Applied "winning combination $Targets"
+        Assert-Equal ($outcome.Targets -join ',') ($Targets -join ',') 'carried target selection'
+        foreach ($kind in 'Video','Voice') {
+            $count = @($fixture.Checks | Where-Object { $_ -like "*/$kind" }).Count
+            Assert-Equal ($count -gt 0) ($kind -in $Targets) "only selected prompts for $Targets"
+        }
+        foreach ($kind in 'Images','Discord') {
+            Assert-Equal ($outcome.Final.$kind.Status -eq 'Pass') ($kind -in $Targets) "selected HTTP goal for $Targets"
+        }
+    }
+    $Targets = @('Images')
+    Reset-Fixture @('only.bat') 'Running' 'Zapret2'
+    $fixture.Missing.direct = 'DiscordMedia'
+    $fixture.Missing.final = 'DiscordExternal'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Partial 'image failure on a final check'
+    Assert-Equal $fixture.Label old 'reverted after selected HTTP target failed'
+    Assert-Equal $fixture.Checks.Count 0 'HTTP-only requires no browser or calls'
+
+    $Targets = @('Video')
+    Reset-Fixture @('only.bat') 'Stopped' 'Zapret2'
+    $fixture.Seeds = @('video-selected.bat')
+    Set-Pass 'video-selected.bat'
+    Set-Pass 'Повторная проверка · video-selected.bat'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Profile 'video-selected.bat' 'video-only generated choice'
+    Assert-Equal @($fixture.Checks | Where-Object { $_ -like '*/Voice' }).Count 0 'no unrequested calls'
+    Assert-Equal $outcome.Compositions.Count 0 'no unrequested voice composition'
+
+    $Targets = @('Voice')
+    Reset-Fixture @('only.bat') 'Running' 'Zapret2'
+    $fixture.Responses['only.bat/Voice'] = 'OneWay'
+    $outcome = Invoke-ZmAutotune
+    Assert-Equal $outcome.Status Inconclusive 'one-way voice is insufficient on its own'
+    Assert-Equal @($fixture.Checks | Where-Object { $_ -like '*/Video' }).Count 0 'no unrequested browser'
+    'PASS: previous worker scenarios, all 15 goal combinations, independent HTTP verification, voice and generated video-only profiles.'
 } finally {
     foreach ($file in [IO.Directory]::EnumerateFiles($directory)) { [IO.File]::Delete($file) }
     [IO.Directory]::Delete($directory)

@@ -44,6 +44,20 @@ try {
     $again = @(Get-Zapret2AutotuneSeeds $pack)
     if (($again.Text -join ';') -cne ($seeds.Text -join ';')) { throw 'Candidate generation is not stable.' }
 
+    foreach ($goal in 'Video','Discord','Images','Voice') {
+        $scoped = @(Get-Zapret2AutotuneSeeds $pack -Targets $goal)
+        if ($scoped.Count -ne 2) { throw "Missing seeds for $goal." }
+        foreach ($seed in $scoped) {
+            $options = Assert-Generated $seed
+            $voiceOnly = $goal -eq 'Voice'
+            if (($options.Contains('--wf-tcp-out=') -eq $voiceOnly) -or
+                ($options.Contains('--wf-udp-out=') -ne $voiceOnly) -or
+                ($options.Contains('discord,stun') -ne $voiceOnly)) {
+                throw "Generated profile includes an unselected transport for $goal."
+            }
+        }
+    }
+
     $mixed = New-ZapretComposedProfile $pack $seeds[0].ProfileName $seeds[1].ProfileName
     $mixedArgs = Assert-Generated $mixed
     $expected = ($firstArgs -split ' --new ')[0] + ' --new ' + ($secondArgs -split ' --new ')[1]

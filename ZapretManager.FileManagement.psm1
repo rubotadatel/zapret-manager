@@ -249,6 +249,7 @@ function Show-ZapretListsEditor {
 </Window>
 '@)
     $dialog.Owner = $Owner
+    if (Get-Command Set-ManagerDialogTheme -ErrorAction SilentlyContinue) { Set-ManagerDialogTheme $dialog }
     $picker = $dialog.FindName('ListPicker')
     $editor = $dialog.FindName('ListText')
     $status = $dialog.FindName('ListStatus')

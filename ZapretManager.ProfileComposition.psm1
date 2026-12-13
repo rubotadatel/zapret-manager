@@ -221,19 +221,30 @@ function New-VerifiedAutotuneProfile {
 
 function Get-Zapret2AutotuneSeeds {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$InstallPath)
+    param(
+        [Parameter(Mandatory)][string]$InstallPath,
+        [ValidateSet('Video','Discord','Images','Voice')][string[]]$Targets = @('Video','Voice')
+    )
 
     if ((Get-ZapretProfileEngine $InstallPath) -ne 'Zapret2') { throw 'Для этих профилей требуется установленный Zapret 2.' }
     $ports = '19294-19344,50000-50100'
-    $capture = "--wf-tcp-out=443 --wf-udp-out=$ports"
+    $webSelected = @($Targets | Where-Object { $_ -ne 'Voice' }).Count -gt 0
+    $voiceSelected = 'Voice' -in $Targets
+    $capture = @(
+        if ($webSelected) { '--wf-tcp-out=443' }
+        if ($voiceSelected) { "--wf-udp-out=$ports" }
+    ) -join ' '
     $video = '--filter-tcp=443 --payload=tls_client_hello'
     $voice = "--filter-udp=$ports --filter-l7=discord,stun --payload=discord_ip_discovery,stun"
-    # The payload follows the upstream 50-stun4all example. Each candidate
-    # must independently pass application-level video and voice checks.
+    # The voice payload follows the upstream 50-stun4all example.
     $fake = '--lua-desync=fake:blob=0x00000000000000000000000000000000'
     foreach ($method in 'multisplit','multidisorder') {
         $repeats = if ($method -eq 'multisplit') { 1 } else { 2 }
-        $command = "$capture $video --lua-desync=${method}:pos=1,midsld --new $voice ${fake}:repeats=$repeats"
+        $blocks = @(
+            if ($webSelected) { "$video --lua-desync=${method}:pos=1,midsld" }
+            if ($voiceSelected) { "$voice ${fake}:repeats=$repeats" }
+        )
+        $command = "$capture " + ($blocks -join ' --new ')
         New-VerifiedAutotuneProfile $InstallPath 'winws2.exe' $command
     }
 }

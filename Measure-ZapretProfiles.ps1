@@ -7,6 +7,10 @@ param(
     [Parameter(ParameterSetName = 'NewPlan')]
     [switch]$ResolveOnly,
 
+    [Parameter(ParameterSetName = 'NewPlan')]
+    [ValidateSet('Video','Discord','Images','Voice')]
+    [string[]]$AutotuneTargets,
+
     [Parameter(Mandatory, ParameterSetName = 'SavedPlan')]
     [psobject]$Plan,
 
@@ -22,6 +26,27 @@ $ErrorActionPreference = 'Stop'
 function Assert-ProbeNotCancelled {
     if ($CancellationPath -and [IO.File]::Exists($CancellationPath)) {
         throw [OperationCanceledException]::new('Zapret test cancellation requested.')
+    }
+}
+
+function Get-MeasurementEndpoints {
+    param([string[]]$Selected)
+    $endpoints = @(
+        @{ Goal = 'Control'; Probe = 'Control'; HostName = 'www.cloudflare.com'; Path = '/cdn-cgi/trace'; Status = 200; Image = $false; MaxAddresses = 1 }
+        @{ Goal = 'Control'; Probe = 'Control'; HostName = 'example.com'; Path = '/'; Status = 200; Image = $false; MaxAddresses = 1 }
+        @{ Goal = 'Discord'; Probe = 'DiscordApi'; HostName = 'discord.com'; Path = '/api/v10/gateway'; Status = 200; Image = $false; MaxAddresses = 1 }
+        @{ Goal = 'Discord'; Probe = 'DiscordGateway'; HostName = 'gateway.discord.gg'; Path = '/?v=10&encoding=json'; Status = 101; Image = $false; MaxAddresses = 1 }
+        @{ Goal = 'Images'; Probe = 'DiscordCdn'; HostName = 'cdn.discordapp.com'; Path = '/embed/avatars/0.png'; Status = 200; Image = $true; MaxAddresses = 5 }
+        @{ Goal = 'Images'; Probe = 'DiscordMedia'; HostName = 'media.discordapp.net'; Path = '/stickers/1216467563744198836.gif'; Status = 200; Image = $true; MaxAddresses = 5 }
+        @{ Goal = 'Images'; Probe = 'DiscordExternal'; HostName = 'images-ext-1.discordapp.net'; Path = '/external/MzsHUHk1Z6ez8iyVwfKuFufr5JsA4uoOiU6KOhtMwyc/https/placehold.co/555.jpg'; Status = 200; Image = $true; MaxAddresses = 2 }
+        @{ Goal = 'Images'; Probe = 'DiscordExternal'; HostName = 'images-ext-2.discordapp.net'; Path = '/external/MzsHUHk1Z6ez8iyVwfKuFufr5JsA4uoOiU6KOhtMwyc/https/placehold.co/555.jpg'; Status = 200; Image = $true; MaxAddresses = 2 }
+        @{ Goal = 'Video'; Probe = 'YouTube'; HostName = 'www.youtube.com'; Path = '/watch?v=jNQXAC9IVRw'; Status = 200; Image = $false; MaxAddresses = 1 }
+        @{ Goal = 'Video'; Probe = 'YouTubeThumbnail'; HostName = 'i.ytimg.com'; Path = '/vi/jNQXAC9IVRw/hqdefault.jpg'; Status = 200; Image = $true; MaxAddresses = 1 }
+    )
+    if (-not $Selected) { return $endpoints }
+    # Filter before DNS so unselected services never receive a probe.
+    foreach ($endpoint in $endpoints) {
+        if ($endpoint.Goal -eq 'Control' -or $endpoint.Goal -in $Selected) { $endpoint }
     }
 }
 
@@ -55,18 +80,7 @@ if ($null -eq $Plan) {
         }
     }
 
-    $endpoints = @(
-        @{ Probe = 'Control'; HostName = 'www.cloudflare.com'; Path = '/cdn-cgi/trace'; Status = 200; Image = $false; MaxAddresses = 1 }
-        @{ Probe = 'Control'; HostName = 'example.com'; Path = '/'; Status = 200; Image = $false; MaxAddresses = 1 }
-        @{ Probe = 'DiscordApi'; HostName = 'discord.com'; Path = '/api/v10/gateway'; Status = 200; Image = $false; MaxAddresses = 1 }
-        @{ Probe = 'DiscordGateway'; HostName = 'gateway.discord.gg'; Path = '/?v=10&encoding=json'; Status = 101; Image = $false; MaxAddresses = 1 }
-        @{ Probe = 'DiscordCdn'; HostName = 'cdn.discordapp.com'; Path = '/embed/avatars/0.png'; Status = 200; Image = $true; MaxAddresses = 5 }
-        @{ Probe = 'DiscordMedia'; HostName = 'media.discordapp.net'; Path = '/stickers/1216467563744198836.gif'; Status = 200; Image = $true; MaxAddresses = 5 }
-        @{ Probe = 'DiscordExternal'; HostName = 'images-ext-1.discordapp.net'; Path = '/external/MzsHUHk1Z6ez8iyVwfKuFufr5JsA4uoOiU6KOhtMwyc/https/placehold.co/555.jpg'; Status = 200; Image = $true; MaxAddresses = 2 }
-        @{ Probe = 'DiscordExternal'; HostName = 'images-ext-2.discordapp.net'; Path = '/external/MzsHUHk1Z6ez8iyVwfKuFufr5JsA4uoOiU6KOhtMwyc/https/placehold.co/555.jpg'; Status = 200; Image = $true; MaxAddresses = 2 }
-        @{ Probe = 'YouTube'; HostName = 'www.youtube.com'; Path = '/watch?v=jNQXAC9IVRw'; Status = 200; Image = $false; MaxAddresses = 1 }
-        @{ Probe = 'YouTubeThumbnail'; HostName = 'i.ytimg.com'; Path = '/vi/jNQXAC9IVRw/hqdefault.jpg'; Status = 200; Image = $true; MaxAddresses = 1 }
-    )
+    $endpoints = @(Get-MeasurementEndpoints $AutotuneTargets)
     $lookup = @{}
     foreach ($endpoint in $endpoints) {
         $lookup[$endpoint.HostName] = [Net.Dns]::GetHostAddressesAsync($endpoint.HostName)
