@@ -235,8 +235,27 @@ function Invoke-ZapretVpnProbeEngines {
     [void][IO.Directory]::CreateDirectory($root)
     try {
         $binaries = @{}
+        $running = Get-ManagedVpnRecord
         foreach ($core in $cores) {
-            $binaries[$core] = Install-VpnEngine -Root $root -Core $core -BundledOnly
+            $bundled = Install-VpnEngine -Root $root -Core $core -BundledOnly
+            $binaries[$core] = $bundled
+            if ($running -and $running.Record.PSObject.Properties['Uplink']) {
+                # The TUN routes only these precise installed paths directly.
+                # A temporary copy would test a second VPN on top of the first.
+                $spec = Get-VpnEngineSpec $core
+                try {
+                    $installed = Get-VerifiedVpnEngine (Get-VpnEngineRoot) $spec
+                    if ($installed) {
+                        $trusted = Get-VpnEngineJson (Join-Path (Split-Path -Parent $bundled) 'integrity.json')
+                        foreach ($file in $spec.Files) {
+                            $path = Join-Path (Split-Path -Parent $installed) $file
+                            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash -ine
+                                    $trusted.Files.PSObject.Properties[$file].Value) { throw 'VPN binary does not match bundle.' }
+                        }
+                        $binaries[$core] = $installed
+                    }
+                } catch { $binaries[$core] = $bundled }
+            }
         }
         & $Operation $binaries
     } finally {
@@ -906,8 +925,14 @@ function Switch-ManagedVpnUplink {
             $record | Add-Member -NotePropertyName Pending -NotePropertyValue $next
             Set-VpnEngineJson (Join-Path $Root 'connection.json') $record
             $journaled = $true
-            try { $null = Measure-VpnUplink $Root $candidate }
-            catch { throw 'Не удалось проверить новый VPN-сервер по HTTPS.' }
+            # The core and listeners are verified locally before selection.
+            # A public website is not a prerequisite for changing the route.
+            $identity = [ZapretManager.VpnProcess]::Get([int]$candidate.ProcessId)
+            if (-not $identity -or $identity.Creation -ne [long]$candidate.Creation -or
+                $identity.Path -ine (Get-VpnUplinkPath $Root $candidate)) { throw 'Новый VPN-движок завершил работу.' }
+            $nextProcess = [Diagnostics.Process]::GetProcessById([int]$candidate.ProcessId)
+            try { [ZapretManager.VpnUrlTransport]::VerifyListener($nextProcess, $control.$slot.Port, 1500) }
+            finally { $nextProcess.Dispose() }
             Set-VpnSelectedSlot $process $control $slot
         } catch {
             $reason = $_.Exception.Message

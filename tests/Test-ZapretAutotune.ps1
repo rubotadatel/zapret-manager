@@ -65,7 +65,10 @@ function Start-Process {
     $fixture.Trials.Add("$($fixture.Binary)/$ArgumentList")
     $fixture.Process = $ArgumentList
     $process = [pscustomobject]@{ HasExited = $false }
-    $process | Add-Member ScriptMethod WaitForExit { if ($args.Count) { $false } }
+    $process | Add-Member ScriptMethod WaitForExit {
+        if (-not $args.Count -or $args[0] -le 0) { throw 'Autotune must always bound the wait for the trial process.' }
+        $this.HasExited
+    }
     $process | Add-Member ScriptMethod Kill { $this.HasExited = $true }
     $process | Add-Member ScriptMethod Dispose { $fixture.Process = $null }
     $process

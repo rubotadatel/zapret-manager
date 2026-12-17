@@ -135,15 +135,19 @@ namespace ZapretManager {
         }
 
         private static void ConnectProxy(Stream stream, Uri target, Stopwatch deadline, int budget) {
-            byte[] host = Encoding.ASCII.GetBytes(target.IdnHost);
-            byte[] request = new byte[7 + host.Length];
+            // The final standard attempt can work even if the remote resolver
+            // cannot resolve either site. TLS still validates the original name.
+            bool fixedIp = target.AbsoluteUri == "https://cloudflare-dns.com/";
+            byte[] host = fixedIp ? new byte[] {1,1,1,1} : Encoding.ASCII.GetBytes(target.IdnHost);
+            int offset = fixedIp ? 4 : 5;
+            byte[] request = new byte[offset + host.Length + 2];
             request[0] = 5;
             request[1] = 1;
-            request[3] = 3;
-            request[4] = (byte)host.Length; // SOCKS ATYP domain requests remote DNS.
-            Buffer.BlockCopy(host, 0, request, 5, host.Length);
-            request[5 + host.Length] = (byte)(target.Port >> 8);
-            request[6 + host.Length] = (byte)target.Port;
+            request[3] = fixedIp ? (byte)1 : (byte)3;
+            if (!fixedIp) request[4] = (byte)host.Length;
+            Buffer.BlockCopy(host, 0, request, offset, host.Length);
+            request[offset + host.Length] = (byte)(target.Port >> 8);
+            request[offset + host.Length + 1] = (byte)target.Port;
             Write(stream, request, deadline, budget);
             byte[] reply = ReadExactly(stream, 4, deadline, budget);
             if (reply[0] != 5 || reply[1] != 0 || reply[2] != 0) throw new IOException("The SOCKS proxy could not connect.");
@@ -161,19 +165,29 @@ namespace ZapretManager {
             var header = new StringBuilder();
             var buffer = new byte[1024];
             double firstByte = 0;
-            while (header.Length < 16384) {
+            int total = 0;
+            while (total < 16384) {
                 Task<int> read = tls.ReadAsync(buffer, 0, buffer.Length);
                 Wait(read, deadline, budget);
                 int length = read.Result;
                 if (length == 0) break;
                 if (header.Length == 0) firstByte = measured.Elapsed.TotalMilliseconds;
+                total += length;
                 header.Append(Encoding.ASCII.GetString(buffer, 0, length));
-                string text = header.ToString();
-                if (text.IndexOf("\r\n\r\n", StringComparison.Ordinal) < 0) continue;
-                if (Regex.IsMatch(text, @"^HTTP/1\.[01] 204(?:[ \t][^\r\n]*)?\r\n")) return firstByte;
-                throw new IOException("The HTTPS endpoint did not return status 204.");
+                while (true) {
+                    string text = header.ToString();
+                    if (text.IndexOf("\r\n", StringComparison.Ordinal) < 0) break;
+                    // A valid final status, including a redirect or HTTP error,
+                    // proves the TLS peer replied. Do not follow redirects.
+                    if (Regex.IsMatch(text, @"^HTTP/1\.[01] [2-5]\d\d(?:[ \t][^\r\n]*)?\r\n")) return firstByte;
+                    if (!Regex.IsMatch(text, @"^HTTP/1\.[01] 1\d\d(?:[ \t][^\r\n]*)?\r\n"))
+                        throw new IOException("Malformed HTTPS response.");
+                    int end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (end < 0) break;
+                    header.Remove(0, end + 4);
+                }
             }
-            throw new IOException("The HTTPS response headers are incomplete.");
+            throw new IOException("Missing final HTTPS response.");
         }
 
         public static void VerifyListener(Process core, int port, int timeoutMs) {
@@ -228,7 +242,11 @@ namespace ZapretManager {
                 // Retry only the standard target. Start a fresh authenticated
                 // SOCKS connection via the same core and restart the timer.
                 if (target.AbsoluteUri != "https://cp.cloudflare.com/generate_204") throw;
-                return MeasureSite(core, port, user, password, new Uri("https://www.gstatic.com/generate_204"), startupMs, timeoutMs);
+                try {
+                    return MeasureSite(core, port, user, password, new Uri("https://www.gstatic.com/generate_204"), startupMs, Math.Min(4500, timeoutMs));
+                } catch (VpnEndpointException) {
+                    return MeasureSite(core, port, user, password, new Uri("https://cloudflare-dns.com/"), startupMs, Math.Min(3500, timeoutMs));
+                }
             }
         }
 

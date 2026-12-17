@@ -172,8 +172,8 @@ function Set-ZapretServiceSettings {
         }
         $applied = [Collections.Generic.List[string]]::new()
         $commandAttempted = $false
+        if ($restart) { Set-ZapretServiceRunning $false }
         try {
-            if ($restart) { Set-ZapretServiceRunning $false }
             foreach ($name in $writes.Keys) {
                 Write-SettingsFile (Join-Path $root.FullName $script:paths[$name]) $writes[$name]
                 $applied.Add($name)
@@ -190,7 +190,8 @@ function Set-ZapretServiceSettings {
             $problem = $_
             $errors = [Collections.Generic.List[string]]::new()
             if ($restart -and $applied.Count) {
-                try { Set-ZapretServiceRunning $false } catch { $errors.Add($_.Exception.Message) }
+                try { Set-ZapretServiceRunning $false }
+                catch { throw "$($problem.Exception.Message) Восстановление настроек прервано. $($_.Exception.Message)" }
             }
             for ($i = $applied.Count - 1; $i -ge 0; $i--) {
                 $name = $applied[$i]

@@ -636,8 +636,8 @@ function Install-ManagedZapret {
             }
             if ($PackageOnly) { return $destination }
         } elseif ($state.ServiceCommand) {
-            $switchAttempted = $true
             Set-ZapretServiceRunning $false
+            $switchAttempted = $true
             Set-ZapretServiceCommand $command
             Set-ZapretProfileLabel $profile
         } else {
@@ -686,8 +686,8 @@ function Remove-ManagedZapret {
     }
     if (-not $state.InstallPath) { return }
     $removedService = $false
+    Stop-ManagedZapret
     try {
-        Stop-ManagedZapret
         if ($state.ServiceCommand) {
             Unregister-ZapretService
             $removedService = $true
@@ -717,7 +717,7 @@ function Remove-ManagedZapret2 {
         Move-ZapretPackageToArchive $root
     } catch {
         if ($removed) { Register-ZapretService $state.ServiceCommand $state.ActiveProfile }
-        if ($selected -and $state.Running) { Set-ZapretServiceRunning $true $state.ActiveProfile }
+        if ($removed -and $state.Running) { Set-ZapretServiceRunning $true $state.ActiveProfile }
         throw
     }
 }

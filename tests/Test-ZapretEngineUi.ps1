@@ -19,7 +19,7 @@ $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Star
 if ($errors) { throw $errors[0] }
 foreach ($node in $ast.EndBlock.Statements) {
     if (($node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in
-        'Update-ManagerStatus','Start-ManagerAction','Set-DashboardButtons','Get-PropertyValue','Set-ZapretLockState',
+        'Update-ManagerStatus','Start-ManagerAction','Receive-ManagerAction','Set-DashboardButtons','Get-PropertyValue','Set-ZapretLockState',
         'Get-ZapretFolder','Test-StrategyTestOperation','Get-ProfileDisplayName') -or
         $node.Extent.Text -match '^\$script:(?:testActions|adminActions|operationMessages)\s*=' -or
         $node.Extent.Text -match '^\$script:controls\.(?:SelectZapret[12]|InstallZapret2)Button\.Add_Click') {
@@ -37,7 +37,7 @@ function Get-ZapretManagerHomeState {
         TgWsProxy = [pscustomobject]@{ Installed = $false; Running = $false }
     }
 }
-function Set-UiStatus { param([string]$Text, [switch]$Failure) $script:failure = [bool]$Failure }
+function Set-UiStatus { param([string]$Text, [switch]$Failure) $script:failure = [bool]$Failure; $script:message = $Text }
 function Get-ZapretWorkerResultPath { param($RunId, [switch]$Protected) if (-not $Protected) { throw 'Unprotected action.' }; 'result.json' }
 function Update-ReleasesDisplay {}
 function Test-ReleaseAvailable { $false }
@@ -137,6 +137,26 @@ try {
             -not $controls.TestsImportStrategyButton.IsEnabled -or -not $controls.TestAllButton.IsEnabled -or
             -not $controls.AutotuneButton.IsEnabled -or $controls.AutotuneButton.Visibility -ne 'Visible') { throw "Wrong installed controls for $engine." }
         if ($classic) { Test-ClickRoute Zapret2 } else { Test-ClickRoute Zapret1 }
+    }
+    foreach ($pending in 'StopPending','StartPending') {
+        $fixture.ServiceStatus = $pending
+        $script:run = [pscustomobject]@{
+            AdminTask = [Threading.Tasks.Task]::FromResult(1460)
+            ProtectedResult = $true
+            Action = 'Switch'
+        }
+        Receive-ManagerAction
+        if ($script:run -or -not $script:failure -or $script:message -notlike '*Остальные функции доступны*' -or
+            $controls.BusyProgress.Visibility -ne 'Collapsed' -or $controls.ZapretToggleButton.IsEnabled -or
+            $controls.SelectZapret1Button.IsEnabled -or $controls.SelectZapret2Button.IsEnabled -or
+            $controls.TestAllButton.IsEnabled -or -not $controls.TgToggleButton.IsEnabled -or
+            -not $controls.RefreshDnsButton.IsEnabled -or $controls.ServiceText.Text -notlike 'Windows*') {
+            throw "UI did not release a timed out operation safely: $pending / $script:message"
+        }
+        $fixture.ServiceStatus = 'Stopped'
+        Update-ManagerStatus
+        if (-not $controls.ZapretToggleButton.IsEnabled -or -not $controls.TestAllButton.IsEnabled) { throw 'Buttons stayed locked after transition' }
+        $script:failure = $false
     }
     $fixture | Add-Member NoteProperty LegacyZapret2Selected $true
     Update-ManagerStatus

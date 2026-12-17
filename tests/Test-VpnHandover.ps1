@@ -3,32 +3,18 @@ Set-StrictMode -Version 2.0
 $project = Split-Path $PSScriptRoot -Parent
 $engine = Import-Module (Join-Path $project 'ZapretManager.VpnEngine.psm1') -PassThru -Force
 . (Join-Path $PSScriptRoot 'VpnRoutingFixture.ps1')
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $folder = [IO.Directory]::CreateDirectory((Join-Path $base ('vpn-switch-' + [guid]::NewGuid().ToString('N'))))
 try {
-    $assets = [IO.File]::ReadAllText((Join-Path $project 'offline-assets/OfflineAssets.json')) | ConvertFrom-Json
-    $binaries = @{}
-    foreach ($core in 'SingBox','Xray') {
-        $spec = & $engine { param($name) Get-VpnEngineSpec $name } $core
-        $zip = Join-Path (Join-Path $project 'offline-assets') $assets.Assets.$core.FileName
-        if ((Get-FileHash $zip).Hash -ine $spec.Digest) { throw "Unexpected $core archive." }
-        $target = Join-Path $folder.FullName $spec.Folder
-        [void][IO.Directory]::CreateDirectory($target)
-        $binaries[$core] = Join-Path $target $spec.Binary
-        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-        try {
-            foreach ($name in $spec.Files) {
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($spec.Prefix + $name), (Join-Path $target $name))
-            }
-        } finally { $archive.Dispose() }
-    }
-
     & $engine {
-        param($root,$bins)
+        param($root)
         Initialize-VpnSwitchTransport
-        function Install-VpnEngine { param($Root,$Core) $bins[$Core] }
-        function Get-VpnEngineRoot { $root }
+        $testRoot = $root
+        function Get-VpnEngineRoot { $testRoot }
+        $bins = @{}
+        foreach ($core in 'SingBox','Xray') {
+            $bins[$core] = Install-VpnEngine -Root $testRoot -Core $core -BundledOnly
+        }
         $control = New-VpnSlotControl
         $routerConfig = New-VpnRouterConfiguration $root $control $null
         $validator = Invoke-VpnCoreInput $bins.SingBox check $routerConfig SingBox
@@ -54,11 +40,13 @@ try {
             }
             $candidate
         }
-        function Measure-VpnUplink {
-            param($Root,$Uplink,$Url)
-            if ($reject) { throw 'Candidate offline.' }
-            12
+        $realSelect = (Get-Command Set-VpnSelectedSlot).ScriptBlock
+        function Set-VpnSelectedSlot {
+            param($Process,$Control,$Slot)
+            if ($reject) { throw 'Selector unavailable.' }
+            & $realSelect $Process $Control $Slot
         }
+        function Measure-VpnUplink { throw 'HTTPS probe blocked.' }
         function Assert-LocalTraffic {
             param([string]$Expected)
             $curl = [Diagnostics.ProcessStartInfo]::new('curl.exe')
@@ -87,10 +75,16 @@ try {
                 Uplink=$uplink; ProfileId=$profile.ToString('N'); ServerName='one'; ServerId='one'
             }
             Assert-LocalTraffic first
+            Invoke-ZapretVpnProbeEngines {
+                param($paths)
+                foreach ($name in 'SingBox','Xray') {
+                    if ($paths[$name] -ine $bins[$name]) { throw "Probe would be nested inside the VPN for $name." }
+                }
+            }
             $reject = $true
             $refused = $false
             try { Switch-ManagedVpnUplink $root (Get-ManagedVpnRecord) $profile two two $xray }
-            catch { if ($_.Exception.Message -notlike '*HTTPS*') { throw }; $refused=$true }
+            catch { if ($_.Exception.Message -notlike '*Selector unavailable*') { throw }; $refused=$true }
             if (-not $refused -or (Get-ZapretManagedVpnState).ServerId -cne 'one') { throw 'Failed candidate displaced current connection.' }
             Assert-LocalTraffic first
             $reject = $false
@@ -104,7 +98,7 @@ try {
             $legacy = [pscustomobject]@{Record=[pscustomobject]@{ProcessId=$router.Id}}
             try { Switch-ManagedVpnUplink $root $legacy $profile legacy legacy $sing; throw 'Legacy TUN should require a one-time reconnect.' }
             catch { if ($_.Exception.Message -notlike '*прежней версией*') { throw } }
-            'PASS: live sing-box selector, encrypted sing-box and Xray loopback routing, failed candidate, A/B/A switch, stable router PID and legacy tunnel.'
+            'PASS: live sing-box selector, encrypted sing-box and Xray loopback routing, selector rollback, HTTPS-independent A/B/A switch, stable router PID and legacy tunnel, probe engine paths.'
         } finally {
             if ($router) { if (-not $router.HasExited) { $router.Kill(); $null=$router.WaitForExit(5000) }; $router.Dispose() }
             Stop-SavedVpnUplinks $root (Get-VpnEngineJson $state)
@@ -112,7 +106,7 @@ try {
             $left.Dispose()
             $right.Dispose()
         }
-    } $folder.FullName $binaries
+    } $folder.FullName
 } finally {
     if ($folder.Parent.FullName -ieq $base -and $folder.Name -match '^vpn-switch-[0-9a-f]{32}$' -and
         -not ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Remove-Item -LiteralPath $folder.FullName -Recurse -Force }

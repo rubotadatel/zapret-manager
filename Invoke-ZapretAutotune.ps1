@@ -186,7 +186,10 @@ function Invoke-AutotuneTrial {
     } finally {
         if ($null -ne $process) {
             try {
-                if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+                if (-not $process.HasExited) {
+                    $process.Kill()
+                    if (-not $process.WaitForExit(6000)) { throw 'Проверочный процесс Zapret не завершился за 6 с. Подбор прерван.' }
+                }
             } finally { $process.Dispose() }
         }
     }
@@ -292,8 +295,8 @@ function Invoke-ZmAutotune {
         Assert-ZmAutotuneActive -CancellationPath $CancellationPath
         Assert-AutotuneNetwork
         Assert-ZapretNoOtherEngine -AllowManaged
-        $restore = $true
         Set-ZapretServiceRunning $false
+        $restore = $true
         Assert-ZapretNoOtherEngine
 
         Write-AutotuneProgress 'Проверяю исходное соединение без zapret'

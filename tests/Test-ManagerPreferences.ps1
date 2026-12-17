@@ -144,10 +144,19 @@ try {
     Check ($ui.HomeVpnPing.Text -like '*43 мс' -and $ui.LiveVpnPing.Text -eq $ui.HomeVpnPing.Text -and -not $script:liveProbe) 'Missing result or extra probe'
     Import-Module (Join-Path (Split-Path -Parent $PSScriptRoot) 'ZapretManager.VpnUrlLatency.psm1') -ErrorAction Stop
     Initialize-VpnUrlTransport
+    [IO.File]::WriteAllText($fake,'function Measure-ZapretActiveVpnLatency { throw [ZapretManager.VpnEndpointException]::new($true) }')
+    $script:nextLivePing = [datetime]::MinValue
+    Update-LiveVpnProbe
+    Check ($script:liveProbe.Handle.AsyncWaitHandle.WaitOne(5000)) 'Timeout simulation stalled'
+    $script:nextLivePing = [datetime]::MinValue
+    Update-LiveVpnProbe
+    Check ($ui.LiveVpnPing.Text -like 'Было 43 мс в *' -and $ui.HomeVpnPing.ToolTip -like '*тестового сайта*' -and
+        -not $script:liveProbe) 'A single timeout hid the previous success, or caused immediate retries'
+    $script:managedVpn.ProbeSession = 'other'
     foreach ($case in @(
         @{ Code='throw [InvalidOperationException]::new("private data")'; Label='Замер недоступен' }
-        @{ Code='throw [ZapretManager.VpnEndpointException]::new($true)'; Label='HTTPS · тайм-аут' }
-        @{ Code='throw [ZapretManager.VpnEndpointException]::new($false)'; Label='HTTPS · сбой проверки' }
+        @{ Code='throw [ZapretManager.VpnEndpointException]::new($true)'; Label='HTTPS · нет замера' }
+        @{ Code='throw [ZapretManager.VpnEndpointException]::new($false)'; Label='HTTPS · нет замера' }
     )) {
         [IO.File]::WriteAllText($fake,('function Measure-ZapretActiveVpnLatency { ' + $case.Code + ' }'))
         $script:nextLivePing = [datetime]::MinValue

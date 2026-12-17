@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '3.0.1',
+    [version]$AppVersion = '3.0.2',
     [string]$ManagerExecutable,
     [object]$AdminSession,
     [object]$UpdateController,
@@ -247,8 +247,8 @@ function Get-VpnLatencyLabel {
             if ($Latency.Milliseconds -lt 1) { '<1 мс' }
             else { '{0} мс' -f $Latency.Milliseconds }
         }
-        'Timeout' { 'тайм-аут' }
-        'Unreachable' { 'сбой проверки HTTPS' }
+        'Timeout' { 'нет замера' }
+        'Unreachable' { 'нет замера' }
         'ProbeError' { 'ошибка замера' }
         'Unsupported' { 'проверка недоступна' }
     }
@@ -337,6 +337,9 @@ function Set-VpnButtons {
         $latencyText = Get-VpnLatencyLabel ($script:vpnLatencies[$profile.Id] | Select-Object -First 1)
     }
     $script:controls.VpnLatencyText.Text = if ($latencyText) { "Последняя ручная проверка · $latencyText" } else { '' }
+    $script:controls.VpnLatencyText.ToolTip = if ($latencyText -eq 'нет замера') {
+        'Тестовые сайты не дали измерить задержку. Можно выбрать сервер и подключиться к нему вручную.'
+    }
     $script:controls.VpnLatencyText.Visibility = if ($latencyText) { 'Visible' } else { 'Collapsed' }
 }
 
@@ -610,6 +613,7 @@ function Update-LiveVpnProbe {
     }
     if ($key -cne $script:liveTarget) {
         $script:liveTarget = $key
+        $script:lastLiveSample = $null
         $script:nextLivePing = $now
         if ($script:liveProbe) { $script:liveProbe.Obsolete = $true }
         if ($key -and $legacy) {
@@ -620,22 +624,37 @@ function Update-LiveVpnProbe {
         $probe = $script:liveProbe
         if (-not $probe.Handle.IsCompleted) { return }
         $hint = ''
+        $measured = $false
         try {
             $elapsed = $probe.Shell.EndInvoke($probe.Handle)
             if ($probe.Shell.Streams.Error.Count) { throw $probe.Shell.Streams.Error[0].Exception }
             if ($probe.Shell.HadErrors -or $elapsed.Count -ne 1 -or [int]$elapsed[0] -lt 1) { throw 'Missing latency result' }
             $label = 'HTTPS · ' + ([int]$elapsed[0]).ToString() + ' мс'
+            $measured = $true
         } catch {
             $reason = $_.Exception.GetBaseException()
             if ($reason.GetType().FullName -eq 'ZapretManager.VpnEndpointException') {
-                $label = if ($reason.TimedOut) { 'HTTPS · тайм-аут' } else { 'HTTPS · сбой проверки' }
-                $hint = 'Через VPN не удалось получить ожидаемый ответ от Cloudflare и Google. Другие сайты могут работать.'
+                $label = 'HTTPS · нет замера'
+                $hint = if ($reason.TimedOut) { 'Истекло время ожидания тестового сайта.' }
+                    else { 'Тестовые сайты не дали измерить задержку.' }
+                $hint += ' Это не означает, что VPN отключён. Другие сайты могут работать.'
             } else {
                 $label = 'Замер недоступен'
                 $hint = 'Не удалось выполнить замер в приложении. Менеджер повторит попытку автоматически.'
             }
         } finally { Close-LiveVpnProbe }
-        if (-not $probe.Obsolete -and $key -and $key -ceq $probe.Target) { Show-LiveVpnReading $label $hint }
+        if (-not $probe.Obsolete -and $key -and $key -ceq $probe.Target) {
+            if ($measured) {
+                $script:lastLiveSample = [pscustomobject]@{ Ms = [int]$elapsed[0]; Time = (Get-Date -Format 'HH:mm:ss') }
+            } elseif ($script:lastLiveSample) {
+                $last = $script:lastLiveSample
+                $label = "Было $($last.Ms) мс в $($last.Time)"
+                $hint += " Последний успешный замер в $($last.Time)."
+            }
+            Show-LiveVpnReading $label $hint
+            # A slow probe must not immediately launch another one on the same connection.
+            if ($now -ge $script:nextLivePing) { $script:nextLivePing = $now.AddSeconds($script:pingSeconds) }
+        }
     }
     if (-not $key -or $legacy -or $now -lt $script:nextLivePing -or (Get-PropertyValue $script:run 'Action') -in 'VpnConnect','VpnDisconnect') { return }
     $script:nextLivePing = $now.AddSeconds($script:pingSeconds)
@@ -862,6 +881,19 @@ function Set-DashboardButtons {
     Update-AppUpdateControls
     Set-VpnButtons
     if ($script:page -eq 'ServiceSettings') { Update-ServiceSettingsControls }
+    $status = Get-PropertyValue $script:state 'ServiceStatus'
+    if ($status -in 'StopPending','StartPending') {
+        # The worker may have timed out while SCM still owns the transition.
+        # Leave VPN, Telegram and DNS available until the next status refresh.
+        $script:controls.EngineStatusText.Text = if ($status -eq 'StopPending') { 'Windows останавливает службу Zapret…' }
+            else { 'Windows запускает службу Zapret…' }
+        foreach ($name in 'ZapretToggleButton','SwitchButton','TestActiveButton','TestAllButton','AutotuneButton',
+            'SelectZapret1Button','SelectZapret2Button','TestsInstallButton','InstallZapret2Button',
+            'RemoveZapret2Button','SaveServiceSettingsButton','TestsImportStrategyButton','TestsEditListsButton') {
+            $script:controls[$name].IsEnabled = $false
+        }
+        if (Get-PropertyValue $zapret 'Running') { $script:controls.StopBothButton.IsEnabled = $false }
+    }
 }
 
 function Show-Page {
@@ -955,7 +987,8 @@ function Update-ServiceSettingsControls {
         $draft.IpSetMode -ne $settings.IpSetMode -or $draft.TcpPorts -ne $settings.TcpPorts -or $draft.UdpPorts -ne $settings.UdpPorts)) {
         'При применении фильтров менеджер перезапустит работающую службу Zapret.'
     } else { '' }
-    $script:controls.SaveServiceSettingsButton.IsEnabled = $idle -and $script:serviceSettingsDirty
+    $script:controls.SaveServiceSettingsButton.IsEnabled = $idle -and $script:serviceSettingsDirty -and
+        (Get-PropertyValue $script:state 'ServiceStatus') -notin 'StopPending','StartPending'
 }
 
 function Show-ZapretInstallation {
@@ -1461,12 +1494,16 @@ function Update-ManagerStatus {
     $script:components = Get-ZapretManagerHomeState
     $zapret = $script:components.Zapret
     $tg = $script:components.TgWsProxy
-    $script:controls.ServiceText.Text = if ($zapret.Running -and (Get-PropertyValue $zapret 'Registered')) { 'Служба запущена' }
+    $serviceStatus = Get-PropertyValue $script:state 'ServiceStatus'
+    $transition = $serviceStatus -in 'StopPending','StartPending'
+    $script:controls.ServiceText.Text = if ($serviceStatus -eq 'StopPending') { 'Windows останавливает службу…' }
+        elseif ($serviceStatus -eq 'StartPending') { 'Windows запускает службу…' }
+        elseif ($zapret.Running -and (Get-PropertyValue $zapret 'Registered')) { 'Служба запущена' }
         elseif ($zapret.Running) { 'Работает' }
         elseif (-not $zapret.Installed) { 'Не установлен' }
         elseif ((Get-PropertyValue $script:state 'ServiceStatus') -eq 'Unknown') { 'Состояние службы недоступно' }
         else { 'Служба остановлена' }
-    $script:controls.ServiceDot.Fill = if ($zapret.Running) { '#82F0C8' } else { '#BAC9DC' }
+    $script:controls.ServiceDot.Fill = if ($transition) { '#FFCD75' } elseif ($zapret.Running) { '#82F0C8' } else { '#BAC9DC' }
     Set-ZapretLockState $zapret.Running
     $script:controls.HomeEngineTitle.Text = if ((Get-PropertyValue $script:state 'Engine') -eq 'Zapret2') { 'Zapret 2' } else { 'Zapret' }
     $currentProfile = [string]$script:state.ActiveProfile
@@ -1474,7 +1511,9 @@ function Update-ManagerStatus {
         elseif ($zapret.Installed) { 'Профиль не определён' }
         else { 'Установите официальный релиз Flowseal из приложения.' }
     $script:controls.CurrentProfile.ToolTip = $currentProfile
-    $script:controls.ZapretToggleLabel.Text = if ($zapret.Running) { 'Остановить' }
+    $script:controls.ZapretToggleLabel.Text = if ($serviceStatus -eq 'StopPending') { 'Остановка…' }
+        elseif ($serviceStatus -eq 'StartPending') { 'Запуск…' }
+        elseif ($zapret.Running) { 'Остановить' }
         elseif ($zapret.Installed) { 'Запустить' } else { 'Установить zapret' }
     $script:controls.TgStatusText.Text = if ($tg.Running) { 'Прокси запущен' }
         elseif ($tg.Installed) { 'Прокси остановлен' } else { 'Не установлен' }
@@ -1925,6 +1964,18 @@ function Receive-ManagerAction {
         $exitCode = if ($null -ne $operation.AdminTask) { $operation.AdminTask.GetAwaiter().GetResult() } else {
             try { $operation.Process.ExitCode } finally { $operation.Process.Dispose() }
         }
+        if ($exitCode -eq 1460) {
+            # Never read a partial result or report a completed switch after a timeout.
+            try { Update-ManagerStatus } catch { $script:nextStatusRefresh = [datetime]::MinValue }
+            $message = switch (Get-PropertyValue $script:state 'ServiceStatus') {
+                'StopPending' { 'Windows ещё останавливает Zapret. Остальные функции доступны.' }
+                'StartPending' { 'Windows ещё запускает Zapret. Остальные функции доступны.' }
+                default { 'Время ожидания помощника истекло. Проверьте состояние службы перед повтором.' }
+            }
+            if ($AdminSession -and -not $AdminSession.IsConnected) { $message += ' Нажмите «Запросить права».' }
+            Set-UiStatus $message -Failure
+            return
+        }
         $summary = if ([IO.File]::Exists($operation.Result)) {
             [IO.File]::ReadAllText($operation.Result) | ConvertFrom-Json
         }
@@ -2059,7 +2110,7 @@ try {
 Update-ManagedVpnStatus
 
 $preferences = Get-ManagerSettings
-$script:liveProbe = $script:liveTarget = $null
+$script:lastLiveSample = $script:liveProbe = $script:liveTarget = $null
 $script:nextLivePing = [datetime]::MinValue
 $script:pingSeconds = $preferences.Interval
 $script:controls.LivePingInterval.SelectedValue = [string]$preferences.Interval

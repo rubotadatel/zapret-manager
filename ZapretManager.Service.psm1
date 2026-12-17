@@ -4,6 +4,7 @@ Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Zapret2.psm1') -ErrorActio
 Import-Module (Join-Path $PSScriptRoot 'ZapretManager.Core.psm1') -ErrorAction Stop
 $script:serviceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\zapret'
 $script:profileValue = 'zapret-discord-youtube'
+$script:serviceTransitionMs = 12000
 
 function Read-ZapretProfileArguments {
     param([string]$InstallPath, [string]$Profile, [switch]$ForProbe)
@@ -67,9 +68,17 @@ namespace ZapretManager {
             IntPtr manager = OpenSCManager(null, null, Connect);
             if (manager == IntPtr.Zero) throw new Win32Exception();
             try {
-                IntPtr service = OpenService(manager, "zapret", Change);
+                const uint QueryStatus = 4, Stopped = 1;
+                IntPtr service = OpenService(manager, "zapret", Change | QueryStatus);
                 if (service == IntPtr.Zero) throw new Win32Exception();
                 try {
+                    // Recheck the SCM immediately before writing, including on rollback.
+                    ServiceStatusProcess status;
+                    int needed;
+                    if (!QueryServiceStatusEx(service, 0, out status, Marshal.SizeOf(typeof(ServiceStatusProcess)), out needed))
+                        throw new Win32Exception();
+                    if (status.CurrentState != Stopped)
+                        throw new InvalidOperationException("Для изменения команды дождитесь полной остановки службы Zapret.");
                     if (!ChangeServiceConfig(service, NoChange, NoChange, NoChange, command,
                         null, IntPtr.Zero, null, null, null, null)) throw new Win32Exception();
                 } finally { CloseServiceHandle(service); }
@@ -224,39 +233,96 @@ function Assert-ZapretNoOtherEngine {
     } finally { foreach ($process in $processes) { $process.Dispose() } }
 }
 
+function Start-ZapretServiceControl {
+    param([bool]$Running)
+
+    # PowerShell 5.1 Start/Stop-Service wait inside the cmdlet. Issue the
+    # fixed SCM request out of process so the deadline also covers that call.
+    $system = [Environment]::GetFolderPath([Environment+SpecialFolder]::System)
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $system 'sc.exe'
+    $start.WorkingDirectory = $system
+    $start.Arguments = if ($Running) { 'start zapret' } else { 'stop zapret' }
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    [Diagnostics.Process]::Start($start)
+}
+
+function Get-ZapretManagedProcess {
+    Initialize-ZapretServiceApi
+    $servicePid = [ZapretManager.ServiceConfiguration]::GetProcessId()
+    if ($servicePid) { Get-Process -Id $servicePid -ErrorAction SilentlyContinue }
+}
+
+function Wait-ZapretServiceChange {
+    param($Service, [bool]$Running, $OldProcess)
+
+    $goal = if ($Running) { 'Running' } else { 'Stopped' }
+    $action = if ($Running) { 'запуск' } else { 'остановку' }
+    $timeout = "Windows не подтвердила $action службы Zapret за $($script:serviceTransitionMs / 1000) с. Проверьте её состояние в «Службах» Windows перед повторной попыткой."
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $request = Start-ZapretServiceControl $Running
+    try {
+        $remaining = [Math]::Max(0, $script:serviceTransitionMs - [int]$timer.ElapsedMilliseconds)
+        if (-not $request.WaitForExit($remaining)) {
+            # Stop only our short-lived sc.exe, never the driver or the service.
+            try { if (-not $request.HasExited) { $request.Kill() } } catch [InvalidOperationException] {}
+            if (-not $Running) { $timeout += ' Windows может продолжать остановку в фоне.' }
+            throw [TimeoutException]::new($timeout)
+        }
+        $code = $request.ExitCode
+    } finally { $request.Dispose() }
+
+    while ($true) {
+        $Service.Refresh()
+        $status = [string]$Service.Status
+        if ($status -eq $goal) { break }
+        if ($code -ne 0) {
+            $reason = [ComponentModel.Win32Exception]::new($code).Message
+            throw "Windows отклонила $action службы Zapret ($code). $reason"
+        }
+        $remaining = $script:serviceTransitionMs - [int]$timer.ElapsedMilliseconds
+        if ($remaining -le 0) {
+            if ($status -eq 'StopPending') {
+                throw [TimeoutException]::new("Windows продолжает остановку службы Zapret (StopPending) спустя $($script:serviceTransitionMs / 1000) с. Переключение прервано. Повторите после полной остановки службы.")
+            }
+            throw [TimeoutException]::new("$timeout ($status)")
+        }
+        Start-Sleep -Milliseconds ([Math]::Min(150, $remaining))
+    }
+    if ($OldProcess) {
+        $remaining = [Math]::Max(0, $script:serviceTransitionMs - [int]$timer.ElapsedMilliseconds)
+        if (-not $OldProcess.WaitForExit($remaining)) {
+            throw [TimeoutException]::new('Windows остановила службу, но процесс прежнего движка Zapret ещё не завершился. Дождитесь его завершения перед повторной попыткой.')
+        }
+    }
+}
+
 function Set-ZapretServiceRunning {
     param([bool]$Running, [string]$Profile)
 
     $service = Get-Service -Name zapret -ErrorAction SilentlyContinue
     if ($null -eq $service) {
-        if ($Running) { throw 'The zapret service is not registered.' }
+        if (Test-Path -LiteralPath $script:serviceKey -ErrorAction Stop) { throw 'Не удалось определить состояние службы Zapret.' }
+        if ($Running) { throw 'Служба Zapret не зарегистрирована.' }
         return
     }
+    $oldProcess = $null
     try {
+        $status = [string]$service.Status
+        if (($Running -and $status -eq 'Running') -or (-not $Running -and $status -eq 'Stopped')) { return }
+        Assert-ZapretStableServiceState ([pscustomobject]@{ ServiceStatus = $status })
         if ($Running) {
-            if ($service.Status -ne 'Running') {
-                Assert-ZapretNoOtherEngine
-                $key = Get-Item -LiteralPath $script:serviceKey -ErrorAction Stop
-                try { $command = [string]$key.GetValue('ImagePath', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
-                finally { $key.Dispose() }
-                Assert-ZapretTrustedServiceCommand $command $Profile
-                Start-Service -InputObject $service -ErrorAction Stop
-            }
-            $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(12))
+            Assert-ZapretNoOtherEngine
+            $command = Get-ZapretServiceValue 'ImagePath'
+            Assert-ZapretTrustedServiceCommand $command $Profile
         } else {
-            $oldProcess = $null
-            if ($service.Status -ne 'Stopped') {
-                Initialize-ZapretServiceApi
-                $servicePid = [ZapretManager.ServiceConfiguration]::GetProcessId()
-                if ($servicePid) { $oldProcess = Get-Process -Id $servicePid -ErrorAction SilentlyContinue }
-            }
-            try {
-                if ($service.Status -ne 'Stopped') { Stop-Service -InputObject $service -ErrorAction Stop }
-                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(12))
-                if ($oldProcess -and -not $oldProcess.WaitForExit(12000)) { throw 'Процесс прежнего движка не завершился.' }
-            } finally { if ($oldProcess) { $oldProcess.Dispose() } }
+            $oldProcess = Get-ZapretManagedProcess
         }
+        Wait-ZapretServiceChange $service $Running $oldProcess
     } finally {
+        if ($oldProcess) { $oldProcess.Dispose() }
         $service.Dispose()
     }
 }
@@ -301,8 +367,11 @@ function Unregister-ZapretService {
 
 function Assert-ZapretStableServiceState {
     param($State)
+    if ($State.ServiceStatus -eq 'StopPending') {
+        throw 'Windows продолжает остановку службы Zapret (StopPending). Повторите действие после полной остановки службы.'
+    }
     if ($State.ServiceStatus -notin 'Missing', 'Running', 'Stopped') {
-        throw "Дождитесь, пока служба zapret запустится или остановится. Текущее состояние: $($State.ServiceStatus)."
+        throw "Служба Zapret занята или недоступна ($($State.ServiceStatus)). Проверьте её состояние в «Службах» Windows."
     }
 }
 
@@ -347,11 +416,17 @@ function Set-ZapretEngineConfiguration {
             Set-ZapretServiceRunning $false
             $changeAttempted = $true
             Set-ZapretServiceCommand $command $Profile
+            # A slow start can remain pending after our deadline. Keep the
+            # profile label consistent with the new SCM command in that case.
+            Set-ZapretProfileLabel $Profile
         }
         Set-ZapretServiceRunning $Running $Profile
-        Set-ZapretProfileLabel $Profile
+        if (-not $registered -and -not $changeAttempted) { Set-ZapretProfileLabel $Profile }
     } catch {
         $failure = $_
+        # A failed stop never touched the old configuration. Its SCM request
+        # may still be pending, so a compensating start would be unsafe.
+        if (-not $registered -and -not $changeAttempted -and $State.ServiceCommand -cne $Command) { throw }
         try { Restore-ZapretEngineConfiguration $State $Command $Profile $registered $changeAttempted } catch {
             throw "$($failure.Exception.Message) $($_.Exception.Message)"
         }

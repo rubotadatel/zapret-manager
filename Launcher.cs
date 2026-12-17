@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("3.0.1.0")]
-[assembly: AssemblyFileVersion("3.0.1.0")]
+[assembly: AssemblyVersion("3.0.2.0")]
+[assembly: AssemblyFileVersion("3.0.2.0")]
 
 internal static partial class Launcher
 {
@@ -411,10 +411,16 @@ internal static partial class Launcher
                 start.EnvironmentVariables["TEMP"] = directory;
                 start.EnvironmentVariables["TMP"] = directory;
             }
+            string action;
+            int timeoutMs = TryGetWorkerOption(arguments, "-Action", out action)
+                ? ZapretAdminWire.WorkerTimeoutMs(action) : Timeout.Infinite;
             using (Process process = Process.Start(start))
             {
-                process.WaitForExit();
-                return process.ExitCode;
+                bool exited;
+                int result = ZapretAdminWire.WaitForWorker(process, timeoutMs, out exited);
+                // Never remove scripts while a child may still be reading them.
+                if (!exited) workerDirectory = null;
+                return result;
             }
         }
         finally

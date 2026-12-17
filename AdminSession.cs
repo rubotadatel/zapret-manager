@@ -21,6 +21,8 @@ public sealed class ZapretAdminSession : IDisposable
     private readonly string executable;
     private readonly Func<ProcessStartInfo, Process> launch;
     private readonly object sync = new object();
+    private readonly Func<string, int> responseTimeout;
+    private bool actionPending;
     private NamedPipeClientStream connection;
     private Process helper;
     private Task<bool> request;
@@ -30,9 +32,13 @@ public sealed class ZapretAdminSession : IDisposable
     internal ZapretAdminSession(string executable) : this(executable, Process.Start) { }
 
     internal ZapretAdminSession(string executable, Func<ProcessStartInfo, Process> launch)
+        : this(executable, launch, ZapretAdminWire.ResponseTimeoutMs) { }
+
+    internal ZapretAdminSession(string executable, Func<ProcessStartInfo, Process> launch, Func<string, int> responseTimeout)
     {
         this.executable = executable;
         this.launch = launch;
+        this.responseTimeout = responseTimeout;
     }
 
     public string StatusMessage { get { lock (sync) { return status; } } }
@@ -201,29 +207,61 @@ public sealed class ZapretAdminSession : IDisposable
         {
             pipe = connection;
             if (pipe == null) throw new InvalidOperationException(status);
+            if (actionPending) throw new InvalidOperationException("Помощник ещё выполняет предыдущее действие.");
+            int timeoutMs = responseTimeout(fields[0]);
+            actionPending = true;
+            return SendAsync(pipe, fields, timeoutMs);
         }
-        // The dashboard sends only one administrative action at a time.
-        return Task.Run(() =>
+    }
+
+    private async Task<int> SendAsync(NamedPipeClientStream pipe, string[] fields, int timeoutMs)
+    {
+        try
         {
-            try
+            var reply = Task.Run(() => Exchange(pipe, fields));
+            if (timeoutMs == Timeout.Infinite) return await reply.ConfigureAwait(false);
+            using (var deadline = new CancellationTokenSource())
             {
-                using (var writer = new BinaryWriter(pipe, ZapretAdminWire.Encoding, true))
-                using (var reader = new BinaryReader(pipe, ZapretAdminWire.Encoding, true))
+                var timer = Task.Delay(timeoutMs, deadline.Token);
+                if (await Task.WhenAny(reply, timer).ConfigureAwait(false) == reply)
                 {
-                    ZapretAdminWire.WriteFields(writer, fields);
-                    return reader.ReadInt32();
+                    deadline.Cancel();
+                    return await reply.ConfigureAwait(false);
                 }
             }
-            catch (IOException)
+
+            // Replies carry only an exit code, not a request ID. Retire this
+            // pipe before accepting another action so a late reply cannot leak
+            // into a new request. The helper also limits its own child process.
+            lock (sync)
             {
-                lock (sync)
-                {
-                    if (connection == pipe) Disconnect("Соединение с административным помощником прервано. Запросите доступ ещё раз.");
-                }
-                return 1;
+                if (connection == pipe) Disconnect("Помощник не ответил вовремя. Запросите доступ ещё раз.");
             }
-            catch (ObjectDisposedException) { return 1; }
-        });
+            return ZapretAdminWire.WorkerTimeout;
+        }
+        finally { lock (sync) { actionPending = false; } }
+    }
+
+    private int Exchange(NamedPipeClientStream pipe, string[] fields)
+    {
+        try
+        {
+            using (var writer = new BinaryWriter(pipe, ZapretAdminWire.Encoding, true))
+            using (var reader = new BinaryReader(pipe, ZapretAdminWire.Encoding, true))
+            {
+                ZapretAdminWire.WriteFields(writer, fields);
+                return reader.ReadInt32();
+            }
+        }
+        catch (IOException)
+        {
+            lock (sync)
+            {
+                if (connection == pipe) Disconnect("Соединение с административным помощником прервано. Запросите доступ ещё раз.");
+            }
+            return 1;
+        }
+        catch (ObjectDisposedException) { return 1; }
     }
 
     private void Disconnect(string message)
@@ -252,6 +290,46 @@ internal static class ZapretAdminWire
     internal const int ConnectTimeoutMs = 20000;
     internal const int OtherAccount = 20;
     internal const int NotElevated = 21;
+    internal const int WorkerTimeout = 1460; // ERROR_TIMEOUT
+
+    internal static int WorkerTimeoutMs(string action)
+    {
+        // Normal SCM transitions and rollback have tighter bounds in the worker.
+        // On first use, selecting an engine also installs its package.
+        switch (action)
+        {
+            case "Switch":
+            case "StartZapret":
+            case "StopZapret":
+            case "StopBoth":
+                return 70000;
+            case "SelectZapretEngine":
+                return 180000;
+            default:
+                return Timeout.Infinite;
+        }
+    }
+
+    internal static int ResponseTimeoutMs(string action)
+    {
+        int workerMs = WorkerTimeoutMs(action);
+        return workerMs == Timeout.Infinite ? Timeout.Infinite : workerMs + 10000;
+    }
+
+    internal static int WaitForWorker(Process worker, int timeoutMs, out bool exited)
+    {
+        exited = worker.WaitForExit(timeoutMs);
+        if (exited) return worker.ExitCode;
+
+        // Only terminate the PowerShell child launched for this operation.
+        // Never target a service, a driver or another process by name/PID.
+        try { worker.Kill(); }
+        catch (InvalidOperationException) { } // Exited at the deadline.
+        catch (Win32Exception) { } // Its machine-wide mutex still guards any remaining work.
+        exited = worker.WaitForExit(2000);
+        return WorkerTimeout;
+    }
+
     internal static readonly UTF8Encoding Encoding = new UTF8Encoding(false, true);
     private const int FieldCount = 9;
     private const int MaximumFieldBytes = 1024;

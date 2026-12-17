@@ -40,9 +40,11 @@ public sealed class ProbeFixture : IDisposable {
                             continue;
                         }
                         stream.Write(new byte[]{1,0},0,2);
-                        reader.ReadBytes(4);
-                        Names.Add(Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadByte())));
-                        reader.ReadBytes(2);
+                        byte[] connect = reader.ReadBytes(4);
+                        if (connect[3] == 3) Names.Add(Encoding.ASCII.GetString(reader.ReadBytes(reader.ReadByte())));
+                        else if (connect[3] == 1) Names.Add(new IPAddress(reader.ReadBytes(4)).ToString());
+                        else throw new IOException("Unexpected ATYP");
+                        if (reader.ReadByte() != 1 || reader.ReadByte() != 187) throw new IOException("Expected port 443");
                         stream.Write(new byte[]{5,5,0,1},0,4);
                     }
                 }
@@ -55,11 +57,23 @@ public sealed class ProbeFixture : IDisposable {
     }
 }
 "@
+$read = [ZapretManager.VpnUrlTransport].GetMethod('ReadHttpResponse', [Reflection.BindingFlags]'Static,NonPublic')
+foreach ($reply in "HTTP/1.1 204 No Content`r`n", "HTTP/1.0 200 OK`r`n", "HTTP/1.1 302 Found`r`n",
+                    "HTTP/1.1 403 Forbidden`r`n","HTTP/1.1 103 Early Hints`r`n`r`nHTTP/1.1 503 Busy`r`n",
+                    "Bad data`r`n","HTTP/1.1 200", "HTTP/1.1 100 Continue`r`n`r`n") {
+    $stream=[IO.MemoryStream]::new([Text.Encoding]::ASCII.GetBytes($reply))
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $success=$false
+    try { $null=$read.Invoke($null, @($stream,$clock,2000,$clock)); $success=$true }
+    catch { if ($_.Exception.GetBaseException() -isnot [IO.IOException]) {throw} }
+    finally { $stream.Dispose() }
+    if ($success -ne ($reply -match 'HTTP/1\.[01] [2-5]\d\d [^\r\n]*\r\n')) { throw "Status line classification: $reply" }
+}
 $original = 'https://cp.cloudflare.com/generate_204'
 $core = [Diagnostics.Process]::GetCurrentProcess()
 try {
     foreach ($case in @(
-        @{ Url=$original; Deny=$false; Expected='cp.cloudflare.com,www.gstatic.com' }
+        @{ Url=$original; Deny=$false; Expected='cp.cloudflare.com,www.gstatic.com,1.1.1.1' }
         @{ Url='https://test.invalid/'; Deny=$false; Expected='test.invalid' }
         @{ Url=$original; Deny=$true; Expected='denied' }
     )) {

@@ -87,8 +87,8 @@ function Measure-ProfileSet {
     $results = @{}
     $attempt = 0
     Assert-ZapretNoOtherEngine -AllowManaged
+    Set-ZapretServiceRunning $false
     try {
-        Set-ZapretServiceRunning $false
         Assert-TestNotCancelled
         Assert-ZapretNoOtherEngine
         if (-not ((& $probe -Plan $controlPlan -CancellationPath $cancelPath) | Where-Object Success)) {
@@ -116,8 +116,12 @@ function Measure-ProfileSet {
                 Write-Warning "$name — $($_.Exception.Message)"
             } finally {
                 if ($null -ne $process) {
-                    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
-                    $process.Dispose()
+                    try {
+                        if (-not $process.HasExited) {
+                            $process.Kill()
+                            if (-not $process.WaitForExit(6000)) { throw 'Проверочный процесс Zapret не завершился за 6 с.' }
+                        }
+                    } finally { $process.Dispose() }
                 }
             }
         }
