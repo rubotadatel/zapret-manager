@@ -40,6 +40,8 @@ $sources = @(
     'ZapretManager.VpnConfig.psm1'
     'ZapretManager.VpnEngine.psm1'
     'ZapretManager.VpnUrlLatency.psm1'
+    'ZapretManager.VpnLocations.psm1'
+    'VpnFlags.json'
     'ZapretManager.VpnProfiles.psm1'
     'ZapretManager.VpnXray.psm1'
     'ZapretManager.VpnYaml.psm1'
@@ -143,6 +145,9 @@ try {
                         if ($file.Name -eq 'ThirdPartyNotices.txt') {
                             $yamlNotices = [Text.Encoding]::UTF8.GetBytes("`r`n`r`n" + [IO.File]::ReadAllText($yamlNoticesPath))
                             $target.Write($yamlNotices, 0, $yamlNotices.Length)
+                            $flagLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'FlagIcons.NOTICE.txt'))
+                            $flagNotices = [Text.Encoding]::UTF8.GetBytes([Environment]::NewLine * 2 + $flagLicense)
+                            $target.Write($flagNotices, 0, $flagNotices.Length)
                         }
                     } finally { $target.Dispose() }
                 } finally {

@@ -73,7 +73,7 @@ $original = 'https://cp.cloudflare.com/generate_204'
 $core = [Diagnostics.Process]::GetCurrentProcess()
 try {
     foreach ($case in @(
-        @{ Url=$original; Deny=$false; Expected='cp.cloudflare.com,www.gstatic.com,1.1.1.1' }
+        @{ Url=$original; Deny=$false; Expected='cp.cloudflare.com,www.gstatic.com,1.1.1.1,www.apple.com' }
         @{ Url='https://test.invalid/'; Deny=$false; Expected='test.invalid' }
         @{ Url=$original; Deny=$true; Expected='denied' }
     )) {

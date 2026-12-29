@@ -17,8 +17,8 @@ using System.Threading;
 [assembly: AssemblyTitle("Zapret Manager")]
 [assembly: AssemblyProduct("Zapret Manager")]
 [assembly: AssemblyDescription("Диспетчер VPN, Zapret и TgWs Proxy")]
-[assembly: AssemblyVersion("3.0.2.0")]
-[assembly: AssemblyFileVersion("3.0.2.0")]
+[assembly: AssemblyVersion("3.1.0.0")]
+[assembly: AssemblyFileVersion("3.1.0.0")]
 
 internal static partial class Launcher
 {
@@ -42,7 +42,7 @@ internal static partial class Launcher
         "ZapretManager.WorkerFiles.psm1", "ZapretManager.Preferences.psm1", "ZapretManager.Theme.psm1", "ZapretManager.Service.psm1", "ZapretManager.FileManagement.psm1",
         "ZapretManager.ServiceSettings.psm1", "ZapretManager.SiteMonitor.psm1", "ZapretManager.SiteMonitorUi.psm1",
         "ZapretManager.VpnConfig.psm1", "ZapretManager.VpnEngine.psm1", "ZapretManager.VpnUrlLatency.psm1", "ZapretManager.VpnProfiles.psm1",
-        "ZapretManager.VpnXray.psm1", "ZapretManager.VpnYaml.psm1", "YamlDotNet.dll",
+        "ZapretManager.VpnLocations.psm1", "VpnFlags.json", "ZapretManager.VpnXray.psm1", "ZapretManager.VpnYaml.psm1", "YamlDotNet.dll",
         "ZapretManager.Offline.psm1", "ZapretManager.Zapret2.psm1", "FlowsealZapret2.json", "OfflineAssets.json", "ThirdPartyNotices.txt"
     };
 

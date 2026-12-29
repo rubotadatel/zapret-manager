@@ -488,8 +488,155 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- Location and latency controls use the same palette as the rest of the manager. -->
+        <DataTemplate x:Key="VpnLocationFlag">
+            <Border Width="28" Height="21" VerticalAlignment="Center" CornerRadius="3"
+                    BorderBrush="#22000000" BorderThickness="1" SnapsToDevicePixels="True">
+                <Border.Background>
+                    <ImageBrush ImageSource="{Binding Flag}" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                </Border.Background>
+                <TextBlock Text="&#xE774;" FontFamily="Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" Foreground="{DynamicResource ManagerMuted}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasFlag}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </Border>
+        </DataTemplate>
+        <Style x:Key="LocationButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="{DynamicResource ManagerInput}"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="7"
+                                BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+                            <Grid VerticalAlignment="Center" DataContext="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource VpnLocationFlag}" Focusable="False"
+                                                VerticalContentAlignment="Center" Margin="0,0,9,0"/>
+                                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Compact}" FontWeight="Normal" VerticalAlignment="Center" Margin="6,0,0,0" FontSize="12"/>
+                                <Path Grid.Column="3" Margin="11,0,3,0" VerticalAlignment="Center" Stroke="{TemplateBinding Foreground}"
+                                      StrokeThickness="1.5" StrokeLineJoin="Round" Data="M0,0 L4,4 L8,0"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#679EFF"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#679EFF"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value=".6"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="LocationTap" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ManagerText}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Box" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
+                                Padding="{TemplateBinding Padding}" CornerRadius="8" Background="{TemplateBinding Background}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#698DDD"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#698DDD"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".7"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="LocationLatency">
+            <Grid ToolTip="{Binding Hint}" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid VerticalAlignment="Center" Margin="0,0,8,0" Width="18" Height="15" x:Name="Meter">
+                    <Path Fill="{DynamicResource ManagerMuted}" Opacity=".24" Data="M0 11H3V15H0Z M5 8H8V15H5Z M10 4H13V15H10Z M15 0H18V15H15Z"/>
+                    <Path x:Name="Strength" Fill="{DynamicResource ManagerSuccess}" Data="M0 11H3V15H0Z M5 8H8V15H5Z M10 4H13V15H10Z M15 0H18V15H15Z"/>
+                </Grid>
+                <TextBlock Grid.Column="1" x:Name="Reading" Text="{Binding Latency}" Foreground="{DynamicResource ManagerText}"
+                           FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular"/>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Signal}" Value="0">
+                    <Setter TargetName="Meter" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="Reading" Property="Foreground" Value="{DynamicResource ManagerMuted}"/>
+                    <Setter TargetName="Reading" Property="FontWeight" Value="Normal"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Signal}" Value="1">
+                    <Setter TargetName="Strength" Property="Data" Value="M0 11H3V15H0Z"/>
+                    <Setter TargetName="Strength" Property="Fill" Value="{DynamicResource ManagerDanger}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Signal}" Value="2">
+                    <Setter TargetName="Strength" Property="Data" Value="M0 11H3V15H0Z M5 8H8V15H5Z"/>
+                    <Setter TargetName="Strength" Property="Fill" Value="#DC951B"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Signal}" Value="3">
+                    <Setter TargetName="Strength" Property="Data" Value="M0 11H3V15H0Z M5 8H8V15H5Z M10 4H13V15H10Z"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="LocationEntry" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,1,4,1"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="11,5,7,5">
+                            <Grid MinHeight="38">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource VpnLocationFlag}" Focusable="False" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Margin="12,0,6,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding DisplayName}" Foreground="{DynamicResource ManagerText}"
+                                               FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
+                                        <TextBlock Text="{Binding Protocol}" FontSize="11" Foreground="{DynamicResource ManagerMuted}"/>
+                                        <StackPanel x:Name="Active" Orientation="Horizontal" Visibility="Collapsed">
+                                            <Ellipse Width="6" Height="6" Fill="{DynamicResource ManagerSuccess}" Margin="9,1,5,0"/>
+                                            <TextBlock Text="Подключён" Foreground="{DynamicResource ManagerSuccess}" FontWeight="SemiBold" FontSize="11"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                                <Path x:Name="Tick" Grid.Column="2" Visibility="Hidden" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      StrokeThickness="2" StrokeLineJoin="Round" Stroke="{DynamicResource ManagerLink}" Data="M1 6L5 10 13 2"/>
+                                <Button Grid.Column="3" Tag="PingLocation" Content="{Binding}" ContentTemplate="{StaticResource LocationLatency}"
+                                        ToolTip="{Binding Hint}" ToolTipService.ShowOnDisabled="True" HorizontalAlignment="Right"
+                                        Style="{StaticResource LocationTap}" AutomationProperties.Name="Проверить пинг этого сервера"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="{DynamicResource ManagerInput}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ManagerFocus}"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#6D98EE"/></Trigger>
+                            <DataTrigger Binding="{Binding Active}" Value="True"><Setter TargetName="Active" Property="Visibility" Value="Visible"/></DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
-    <Grid Background="{DynamicResource ManagerPage}">
+    <Grid>
+    <Grid x:Name="ManagerFrame" Background="{DynamicResource ManagerPage}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="182"/>
             <ColumnDefinition Width="*"/>
@@ -682,11 +829,11 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <ComboBox x:Name="HomeServerPicker" DisplayMemberPath="Name" Padding="8,4" MinHeight="34"
-                                                          ItemsSource="{Binding ItemsSource, ElementName=VpnServerPicker}"
-                                                          SelectedItem="{Binding SelectedItem, ElementName=VpnServerPicker, Mode=TwoWay}"
-                                                          IsEnabled="{Binding IsEnabled, ElementName=VpnServerPicker}"
-                                                          AutomationProperties.Name="Сервер VPN" MaxDropDownHeight="320"/>
+                                                <Button x:Name="HomeServerPicker" Style="{StaticResource LocationButton}" MinHeight="36"
+                                                        Background="#29465F" Foreground="White" BorderBrush="#4B6D87"
+                                                        Content="{Binding Content, ElementName=VpnServerPicker}"
+                                                        IsEnabled="{Binding IsEnabled, ElementName=VpnServerPicker}"
+                                                        ToolTip="Выбрать сервер и проверить пинг" AutomationProperties.Name="Выбор сервера VPN"/>
                                                 <Button x:Name="HomeRefreshServers" Grid.Column="1" Style="{StaticResource ActionButton}" Margin="6,0,0,0"
                                                         FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" MinHeight="34" Width="36" Padding="0"
                                                         ToolTip="Обновить серверы подписки" AutomationProperties.Name="Обновить серверы"
@@ -1460,29 +1607,8 @@
                                 <Border Grid.Column="1" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="1,0,0,0" Padding="12,0,0,0">
                                     <StackPanel>
                                         <TextBlock Text="Сервер" Style="{StaticResource PanelHeading}"/>
-                                        <ComboBox x:Name="VpnServerPicker" MinHeight="36" Padding="8,4" Margin="0,8,0,0" SelectedValuePath="Id"
-                                                  AutomationProperties.Name="Сервер VPN" IsEnabled="False">
-                                            <ComboBox.ItemContainerStyle>
-                                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
-                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                                </Style>
-                                            </ComboBox.ItemContainerStyle>
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid ToolTip="{Binding Name}">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock TextTrimming="CharacterEllipsis">
-                                                            <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Protocol, Mode=OneWay}" Foreground="{DynamicResource ManagerMuted}"/>
-                                                        </TextBlock>
-                                                        <TextBlock Grid.Column="1" Text="{Binding Latency}" Margin="8,0,0,0"
-                                                                   FontWeight="SemiBold" Foreground="{DynamicResource ManagerLink}"/>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
+                                        <Button x:Name="VpnServerPicker" Style="{StaticResource LocationButton}" Margin="0,8,0,0"
+                                                AutomationProperties.Name="Сервер VPN" ToolTip="Выбрать сервер и проверить пинг" IsEnabled="False"/>
                                         <TextBlock x:Name="VpnServerHint" Text="Выберите профиль." Style="{StaticResource Muted}"
                                                    TextWrapping="Wrap" Margin="0,6,0,0"/>
                                         <TextBlock x:Name="VpnLatencyText" Style="{StaticResource Muted}" FontWeight="SemiBold"
@@ -1490,9 +1616,9 @@
                                         <WrapPanel Margin="0,8,0,0">
                                             <Button x:Name="VpnRefreshButton" Content="Загрузить серверы" Style="{StaticResource ActionButton}"
                                                     IsEnabled="False" Margin="0,0,6,5"/>
-                                            <Button x:Name="VpnPingButton" Content="Проверить через VPN" Style="{StaticResource ActionButton}"
+                                            <Button x:Name="VpnPingButton" Content="Проверить пинг" Style="{StaticResource ActionButton}"
                                                     IsEnabled="False" Margin="0,0,6,5"
-                                                    ToolTip="Проверить HTTPS через каждый сервер. При сбое доступны запасной сайт и проверка по IP."/>
+                                                    ToolTip="Проверить отклик сайта через VPN. Если сайт недоступен, отдельно измерить TCP до сервера."/>
                                             <Button x:Name="VpnConnectFastestButton" Content="Подключить самый быстрый" Style="{StaticResource PrimaryButton}"
                                                     Visibility="Collapsed" IsEnabled="False" Padding="12,8" Margin="0,0,6,5"
                                                     ToolTipService.ShowOnDisabled="True"/>
@@ -1626,7 +1752,7 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как сменить локацию без отключения VPN?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="На главной выберите сервер и нажмите «Сменить». Круговая стрелка обновляет список из подписки. Запомнится последняя выбранная локация каждого профиля. Ответ тестового сайта для смены локации не требуется. Менеджер проверяет запуск движка и смену маршрута. Если на выбранном сервере сайты не открываются, выберите прежний сервер. При смене IP активным приложениям может понадобиться переподключение. Если VPN запущен версией 2.x, переподключите его один раз в версии 3.0."
+                                    <TextBlock Text="Нажмите на локацию на главной или во вкладке «VPN». Найдите сервер и нажмите «Сменить сервер». Кнопка «Выбрать» только сохранит выбор. Круговая стрелка на главной обновляет список из подписки. Запомнится последняя выбранная локация каждого профиля. Ответ тестового сайта для смены локации не требуется. Менеджер проверяет запуск движка и смену маршрута. Если на выбранном сервере сайты не открываются, выберите прежний сервер. При смене IP активным приложениям может понадобиться переподключение. Если VPN запущен версией 2.x, переподключите его один раз в версии 3.0."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Где изменить тему, интервал проверки и автозапуск?" Style="{StaticResource FaqQuestion}">
@@ -1642,7 +1768,11 @@
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                                 <Expander Header="Как выбрать самый быстрый сервер и что означают миллисекунды?" Style="{StaticResource FaqQuestion}">
-                                    <TextBlock Text="«Проверить через VPN» измеряет время до первого байта ответа HTTPS. При сбое менеджер пробует другой сайт и запрос по IP через тот же сервер. Даже ответ с ошибкой HTTP позволяет измерить задержку. «Нет замера» означает, что получить результат не удалось. Вы всё равно можете выбрать этот сервер. Если на главной написано «Было», показано время последнего успешного замера. Нажмите «Подключить самый быстрый», в том числе при уже подключённом VPN. В карточке VPN время ответа активного сервера обновляется отдельно, по умолчанию раз в 15 секунд."
+                                    <TextBlock Text="При первом открытии списка менеджер проверяет серверы. Число в миллисекундах показывает, как быстро сайт ответил по HTTPS через VPN. Чем оно меньше, тем быстрее отклик. Нажмите на значение справа, чтобы повторить замер для одной строки. «Оптимальная локация» учитывает только успешные ответы HTTPS. Поиск работает по стране, названию и протоколу. На главной пинг обновляется по умолчанию раз в 15 секунд."
+                                               Style="{StaticResource FaqAnswer}"/>
+                                </Expander>
+                                <Expander Header="Почему вместо пинга видны TCP, «Нет замера» или «Нет доступа»?" Style="{StaticResource FaqQuestion}">
+                                    <TextBlock Text="Если тестовые сайты не ответили, менеджер пробует подключиться по TCP к адресу сервера. Это отдельный замер по текущему маршруту Windows. Его нельзя сравнивать с откликом сайта. «Нет замера» означает, что измерить задержку не удалось. «Было» показывает прошлый результат. При ошибке 10013 Windows отклонила подключение. Проверьте другой сервер и наличие второго VPN. Сменить сервер можно при любом результате."
                                                Style="{StaticResource FaqAnswer}"/>
                                 </Expander>
                             </StackPanel>
@@ -1749,6 +1879,139 @@
                 <ProgressBar x:Name="BusyProgress" Grid.Row="1" Grid.Column="2" IsIndeterminate="True" Visibility="Collapsed"
                              Width="118" Height="4" Margin="14,0,0,0" VerticalAlignment="Center" Foreground="#235AC8"/>
             </Grid>
+        </Grid>
+    </Grid>
+        <Grid x:Name="LocationPanel" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle"
+              KeyboardNavigation.ControlTabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained">
+            <Border x:Name="LocationBackdrop" Background="#98081427"/>
+            <Border Width="550" MaxHeight="628" Margin="20" Padding="20,17,20,16" CornerRadius="15"
+                    Background="{DynamicResource ManagerSurface}" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel>
+                        <Button x:Name="LocationClose" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" FontSize="15" MinWidth="34"
+                                Height="34" Style="{StaticResource LocationTap}" VerticalAlignment="Top" Content="&#xE711;"
+                                ToolTip="Закрыть (Esc)" AutomationProperties.Name="Закрыть выбор сервера"/>
+                        <StackPanel>
+                            <TextBlock Text="Выбор сервера" FontSize="22" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="LocationProfile" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,2,8,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid Grid.Row="1" Margin="0,15,0,13">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Border x:Name="LocationSearchFrame" Background="{DynamicResource ManagerInput}" BorderThickness="1" CornerRadius="7">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource ManagerLine}"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#5489F2"/></Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <DockPanel>
+                                <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource ManagerMuted}" VerticalAlignment="Center" Margin="12,0,9,0"/>
+                                <Button x:Name="LocationClear" DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Content="&#xE711;" Style="{StaticResource LocationTap}"
+                                        FontSize="11" Margin="2" Visibility="Collapsed" AutomationProperties.Name="Очистить поиск"/>
+                                <Grid>
+                                    <TextBox x:Name="LocationSearch" Background="Transparent" BorderThickness="0" Padding="0,0,3,0"
+                                             MinHeight="38" MaxLength="120" VerticalContentAlignment="Center" AutomationProperties.Name="Поиск сервера"/>
+                                    <TextBlock x:Name="LocationSearchHint" IsHitTestVisible="False" Style="{StaticResource Muted}" VerticalAlignment="Center"
+                                               Text="Страна, сервер или протокол" TextTrimming="CharacterEllipsis" Margin="2,0,5,0"/>
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+                        <Button x:Name="LocationPingAll" Grid.Column="1" Style="{StaticResource ActionButton}" Margin="9,0,0,0" MinWidth="151" Padding="11,6"
+                                ToolTip="Измерить отклик сайта через каждый сервер">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="LocationPingIcon" Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                                <TextBlock x:Name="LocationPingLabel" Text="Проверить пинг"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Button Grid.Row="2" x:Name="LocationAuto" Style="{StaticResource LocationTap}" Padding="11,9,15,9"
+                            BorderBrush="{DynamicResource ManagerLine}" Background="{DynamicResource ManagerInput}" AutomationProperties.Name="Оптимальная локация">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <Border Background="#245DCF" Width="33" Height="33" CornerRadius="17">
+                                <Path Data="M11 0L1 12H8L6 20L17 7H10Z" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="White"/>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,10,0">
+                                <TextBlock Text="Оптимальная локация" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock x:Name="LocationBestText" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,1,0,0"/>
+                            </StackPanel>
+                            <ContentControl Grid.Column="2" x:Name="LocationBestPing" ContentTemplate="{StaticResource LocationLatency}" Focusable="False" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" x:Name="LocationBestArrow" FontFamily="Segoe MDL2 Assets" Text="&#xE76C;" VerticalAlignment="Center" Foreground="{DynamicResource ManagerLink}"/>
+                        </Grid>
+                    </Button>
+                    <Grid Grid.Row="3" Margin="1,12,1,5">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" x:Name="LocationProgressText" FontSize="12" Style="{StaticResource Muted}" Margin="5,0,7,0"/>
+                            <TextBlock x:Name="LocationCount" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource ManagerMuted}" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <ProgressBar Grid.Row="1" x:Name="LocationProgress" Height="3" Margin="0,6,0,0" Visibility="Collapsed"
+                                     Foreground="#397AEA" BorderThickness="0" Background="{DynamicResource ManagerLine}"/>
+                    </Grid>
+                    <Grid Grid.Row="4">
+                        <ListBox x:Name="LocationRows" BorderThickness="0" SelectedValuePath="Id" ItemContainerStyle="{StaticResource LocationEntry}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                 IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="Серверы VPN">
+                            <ListBox.Resources>
+                                <Style TargetType="ScrollBar">
+                                    <Setter Property="Width" Value="11"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ScrollBar">
+                                                <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                                                    <Track.DecreaseRepeatButton>
+                                                        <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                                                    </Track.DecreaseRepeatButton>
+                                                    <Track.Thumb>
+                                                        <Thumb>
+                                                            <Thumb.Template>
+                                                                <ControlTemplate TargetType="Thumb">
+                                                                    <Border Background="Transparent" Padding="3,0,2,0">
+                                                                        <Border x:Name="Grip" Background="{DynamicResource ManagerMuted}" Opacity=".45" CornerRadius="3"/>
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Opacity" Value=".85"/></Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Thumb.Template>
+                                                        </Thumb>
+                                                    </Track.Thumb>
+                                                    <Track.IncreaseRepeatButton>
+                                                        <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                                                    </Track.IncreaseRepeatButton>
+                                                </Track>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.Resources>
+                        </ListBox>
+                        <StackPanel x:Name="LocationNone" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
+                            <TextBlock Text="Серверы не найдены" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Попробуйте другое название или код страны." Style="{StaticResource Muted}" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                    <Border Grid.Row="5" Margin="0,8,0,0" Padding="0,11,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ManagerLine}">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                <TextBlock Text="Выбрано" Style="{StaticResource Muted}" FontSize="11"/>
+                                <TextBlock x:Name="LocationChoice" Margin="0,1,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button x:Name="LocationSelect" Grid.Column="1" Content="Выбрать" Style="{StaticResource ActionButton}" ToolTip="Сохранить выбор без изменения подключения"/>
+                            <Button x:Name="LocationConnect" Grid.Column="2" Content="Подключить" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </Window>

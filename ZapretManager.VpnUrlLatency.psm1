@@ -236,24 +236,108 @@ namespace ZapretManager {
             }
         }
 
+        // Requests are staggered so a slow first site cannot delay every
+        // subsequent attempt. The first valid HTTPS reply wins. Each attempt
+        // owns an authenticated local socket and measures only its own trip.
         public static double Measure(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
-            try { return MeasureSite(core, port, user, password, target, startupMs, timeoutMs); }
-            catch (VpnEndpointException) {
-                // Retry only the standard target. Start a fresh authenticated
-                // SOCKS connection via the same core and restart the timer.
-                if (target.AbsoluteUri != "https://cp.cloudflare.com/generate_204") throw;
+            return MeasureCancelable(core, port, user, password, target, startupMs, timeoutMs, CancellationToken.None);
+        }
+
+        public static double MeasureCancelable(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs, CancellationToken stop) {
+            stop.ThrowIfCancellationRequested();
+            WaitForOwner(core, port, 0, Stopwatch.StartNew(), startupMs);
+            if (target.AbsoluteUri != "https://cp.cloudflare.com/generate_204")
+                return MeasureSite(core, port, user, password, target, startupMs, timeoutMs, stop);
+            Uri[] urls = {
+                target, new Uri("https://www.gstatic.com/generate_204"),
+                new Uri("https://cloudflare-dns.com/"), new Uri("https://www.apple.com/library/test/success.html")
+            };
+            var clock = Stopwatch.StartNew();
+            int next = 0, pause = Math.Max(100, Math.Min(1350, timeoutMs / 5));
+            var pending = new System.Collections.Generic.List<Task<double>>();
+            VpnEndpointException failure = null;
+            using (var source = CancellationTokenSource.CreateLinkedTokenSource(stop)) {
+                CancellationToken cancel = source.Token;
                 try {
-                    return MeasureSite(core, port, user, password, new Uri("https://www.gstatic.com/generate_204"), startupMs, Math.Min(4500, timeoutMs));
-                } catch (VpnEndpointException) {
-                    return MeasureSite(core, port, user, password, new Uri("https://cloudflare-dns.com/"), startupMs, Math.Min(3500, timeoutMs));
-                }
+                    while (next < urls.Length || pending.Count != 0) {
+                        stop.ThrowIfCancellationRequested();
+                        int remaining = timeoutMs - (int)clock.ElapsedMilliseconds;
+                        if (remaining <= 0) throw new VpnEndpointException(true);
+                        if (next < urls.Length && (pending.Count == 0 || clock.ElapsedMilliseconds >= next * pause)) {
+                            Uri url = urls[next++];
+                            var attempt = Task.Factory.StartNew(
+                                () => MeasureSite(core, port, user, password, url, startupMs, remaining, cancel),
+                                cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                            // A losing request may finish after the caller has returned.
+                            attempt.ContinueWith(t => { var observed = t.Exception; },
+                                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                            pending.Add(attempt);
+                        }
+                        int delay = next == urls.Length ? remaining : Math.Max(0, next * pause - (int)clock.ElapsedMilliseconds);
+                        int index = Task.WaitAny(pending.ToArray(), Math.Min(delay, remaining), stop);
+                        if (index < 0) continue;
+                        var completed = pending[index];
+                        pending.RemoveAt(index);
+                        try { return completed.GetAwaiter().GetResult(); }
+                        catch (VpnEndpointException error) {
+                            if (failure == null || error.TimedOut) failure = error;
+                        }
+                    }
+                    throw failure ?? new VpnEndpointException(true);
+                } finally { source.Cancel(); }
             }
         }
 
-        private static double MeasureSite(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs) {
+        // TCP is a separate, explicitly labelled measurement to the provider.
+        // Never time the loopback proxy or treat this as proof of a working tunnel.
+        public static int TcpPing(string host, int port, int timeoutMs, CancellationToken stop) {
+            if (String.IsNullOrEmpty(host) || port < 1 || port > 65535) return -1;
+            var clock = Stopwatch.StartNew();
+            try {
+                IPAddress address;
+                IPAddress[] candidates;
+                if (IPAddress.TryParse(host, out address)) candidates = new [] { address };
+                else {
+                    var dns = Dns.GetHostAddressesAsync(host);
+                    if (!dns.Wait(Remaining(clock, timeoutMs), stop)) return -1;
+                    candidates = dns.Result;
+                }
+                bool denied = false;
+                var samples = new System.Collections.Generic.List<double>();
+                foreach (var ip in candidates) {
+                    if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) continue;
+                    for (int n = 0; n < 3; n++) {
+                        stop.ThrowIfCancellationRequested();
+                        if (clock.ElapsedMilliseconds >= timeoutMs) break;
+                        using (var tcp = new TcpClient(ip.AddressFamily)) {
+                            try {
+                                var timer = Stopwatch.StartNew();
+                                var attempt = tcp.ConnectAsync(ip, port);
+                                if (!attempt.Wait(Remaining(clock, timeoutMs), stop)) break;
+                                samples.Add(timer.Elapsed.TotalMilliseconds);
+                            } catch (Exception error) {
+                                stop.ThrowIfCancellationRequested();
+                                var socket = error.GetBaseException() as SocketException;
+                                if (socket != null && socket.SocketErrorCode == SocketError.AccessDenied) denied = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (samples.Count > 0) break;
+                }
+                if (samples.Count == 0) return denied ? -2 : -1;
+                samples.Sort();
+                return Math.Max(1, (int)Math.Round((samples[(samples.Count - 1) / 2] + samples[samples.Count / 2]) / 2));
+            } catch (Exception) { stop.ThrowIfCancellationRequested(); return -1; }
+        }
+
+        private static double MeasureSite(Process core, int port, string user, string password, Uri target, int startupMs, int timeoutMs, CancellationToken stop) {
+            stop.ThrowIfCancellationRequested();
             var startup = Stopwatch.StartNew();
             WaitForOwner(core, port, 0, startup, startupMs);
-            using (var client = new TcpClient(AddressFamily.InterNetwork)) {
+            using (var client = new TcpClient(AddressFamily.InterNetwork))
+            using (stop.Register(client.Close)) {
+                stop.ThrowIfCancellationRequested();
                 client.NoDelay = true;
                 Wait(client.ConnectAsync(IPAddress.Loopback, port), startup, startupMs);
                 WaitForOwner(core, port, ((IPEndPoint)client.Client.LocalEndPoint).Port, startup, startupMs);
@@ -271,6 +355,7 @@ namespace ZapretManager {
                             return ReadHttpResponse(tls, deadline, timeoutMs, measured);
                         }
                     } catch (Exception error) {
+                        stop.ThrowIfCancellationRequested();
                         var cause = error.GetBaseException();
                         var socket = cause as SocketException;
                         if (cause is TimeoutException || (socket != null && socket.SocketErrorCode == SocketError.TimedOut))
@@ -287,6 +372,54 @@ namespace ZapretManager {
 '@
 }
 
+function Get-VpnLatencyField {
+    param($Object, [string]$Name)
+
+    if ($Object -is [Collections.IDictionary]) { return $Object[$Name] }
+    if ($null -ne $Object) {
+        $property = $Object.PSObject.Properties[$Name]
+        if ($null -ne $property) { return $property.Value }
+    }
+}
+
+function Get-VpnTcpEndpoint {
+    param($Outbound)
+
+    $protocol = [string](Get-VpnLatencyField $Outbound 'type')
+    if ($protocol -notin 'vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'anytls') { return }
+    $transport = Get-VpnLatencyField $Outbound 'transport'
+    $type = [string](Get-VpnLatencyField $transport 'type')
+    if ($type -and $type -notin 'tcp', 'raw', 'ws', 'websocket', 'grpc', 'http', 'httpupgrade', 'xhttp', 'splithttp') { return }
+    if ((Get-VpnLatencyField $Outbound 'network') -eq 'udp' -or (Get-VpnLatencyField $Outbound 'detour')) { return }
+    if (Get-VpnLatencyField (Get-VpnLatencyField $transport 'extra') 'downloadSettings') { return }
+    $tls = Get-VpnLatencyField $Outbound 'tls'
+    if (@((Get-VpnLatencyField $tls 'alpn') | Where-Object { $_ -match '^h3(?:-|$)' }).Count) { return }
+    $pluginOptions = [string](Get-VpnLatencyField $Outbound 'plugin_opts')
+    if ($pluginOptions -match '(?:^|;)\s*(?:remoteAddr|remotePort)=' -or
+        $pluginOptions -match '(?:^|;)\s*mode=(?:quic|hysteria2)\s*(?:;|$)') { return }
+
+    $address = [string](Get-VpnLatencyField $Outbound 'server')
+    if (-not $address) { return }
+    $address = $address.Trim([char[]]'[]')
+    $port = 0
+    if (-not [int]::TryParse([string](Get-VpnLatencyField $Outbound 'server_port'), [ref]$port) -or
+        $port -lt 1 -or $port -gt 65535 -or [Uri]::CheckHostName($address) -eq 'Unknown') { return }
+
+    [pscustomobject]@{ Address = $address; Port = $port }
+}
+
+function Measure-ZapretVpnTcpFallback {
+    param($Outbound, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None)
+
+    # Only the address and port of this same TCP-based VPN profile are eligible.
+    $endpoint = Get-VpnTcpEndpoint $Outbound
+    if ($endpoint) {
+        $ms = [ZapretManager.VpnUrlTransport]::TcpPing($endpoint.Address, $endpoint.Port, 1600, $Stop)
+        if ($ms -gt 0) { return [pscustomobject]@{ Status = 'TcpOnly'; Milliseconds = $ms } }
+        if ($ms -eq -2) { return [pscustomobject]@{ Status = 'AccessDenied'; Milliseconds = $null } }
+    }
+}
+
 function Measure-ZapretVpnUrlLatency {
     [CmdletBinding()]
     param(
@@ -295,7 +428,9 @@ function Measure-ZapretVpnUrlLatency {
         [uri]$ProbeUri = 'https://cp.cloudflare.com/generate_204',
         [ValidateRange(500, 15000)][int]$TimeoutMs = 6500,
         [ValidateRange(1, 4)][int]$ThrottleLimit = 4,
-        [scriptblock]$OnProgress
+        [scriptblock]$OnProgress,
+        [scriptblock]$IsCancelled,
+        $ActiveConnection
     )
 
     if ($Servers.Count -eq 0) { return }
@@ -318,16 +453,26 @@ function Measure-ZapretVpnUrlLatency {
     })
     Initialize-VpnUrlTransport
     $state = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    $state.ImportPSModule([string[]]@((Join-Path $PSScriptRoot 'ZapretManager.VpnEngine.psm1')))
+    $state.ImportPSModule([string[]]@((Join-Path $PSScriptRoot 'ZapretManager.VpnEngine.psm1'), $PSCommandPath))
 
     $probe = {
-        param($Outbound, [Collections.IDictionary]$Engines, [uri]$Url, [int]$BudgetMs)
+        param($Outbound, [Collections.IDictionary]$Engines, [uri]$Url, [int]$BudgetMs, [Threading.CancellationToken]$Stop, $Live)
 
         $ErrorActionPreference = 'Stop'
         $reservation = $process = $bytes = $null
         $milliseconds = $null
         $status = 'Unsupported'
         try {
+            $Stop.ThrowIfCancellationRequested()
+            if ($Live) {
+                # Use the established uplink for its own row. A second session
+                # may hit the provider's limit and report a false negative.
+                $status = 'ProbeError'
+                $now = Get-ZapretManagedVpnState
+                if (-not $now.Running -or $now.ProfileId -ne $Live.ProfileId -or $now.ServerId -ne $Live.ServerId -or
+                    $now.ProbeSession -ne $Live.ProbeSession) { throw 'Stale VPN session.' }
+                return Measure-ZapretActiveVpnLatency -Detailed -Stop $Stop -ExpectedSession $Live.ProbeSession
+            }
             if ($null -eq $Outbound) { throw 'Empty outbound.' }
             $status = 'ProbeError'
             $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
@@ -371,7 +516,7 @@ function Measure-ZapretVpnUrlLatency {
             $bytes = $null
             $remaining = 3500 - [int]$startup.ElapsedMilliseconds
             if ($remaining -le 0) { throw [TimeoutException]::new() }
-            $elapsed = [ZapretManager.VpnUrlTransport]::Measure($process, $port, $name, $password, $Url, $remaining, $BudgetMs)
+            $elapsed = [ZapretManager.VpnUrlTransport]::MeasureCancelable($process, $port, $name, $password, $Url, $remaining, $BudgetMs, $Stop)
             $milliseconds = if ($elapsed -lt 1) { 0 } else { [int][Math]::Round($elapsed, [MidpointRounding]::AwayFromZero) }
             $status = 'Connected'
         } catch {
@@ -393,23 +538,33 @@ function Measure-ZapretVpnUrlLatency {
                 }
             }
         }
+        $Stop.ThrowIfCancellationRequested()
+        if ($status -in 'Timeout','Unreachable' -and $Url.AbsoluteUri -ceq 'https://cp.cloudflare.com/generate_204') {
+            $tcp = Measure-ZapretVpnTcpFallback $Outbound $Stop
+            if ($tcp) { return $tcp }
+        }
         [pscustomobject]@{ Milliseconds = $milliseconds; Status = $status }
     }
 
     $active = [Collections.Generic.List[object]]::new()
     $pool = [runspacefactory]::CreateRunspacePool(1, $ThrottleLimit, $state, $Host)
+    $cancellation = [Threading.CancellationTokenSource]::new()
     $next = 0
     $completed = 0
     try {
         $pool.Open()
         while ($completed -lt $records.Count) {
+            if ($IsCancelled -and (& $IsCancelled)) { $cancellation.Cancel(); break }
             while ($next -lt $records.Count -and $active.Count -lt $ThrottleLimit) {
                 $worker = [powershell]::Create()
                 $entry = [pscustomobject]@{ Record = $records[$next]; Worker = $worker; Handle = $null }
                 $active.Add($entry)
                 $worker.RunspacePool = $pool
                 $null = $worker.AddScript($probe.ToString()).AddArgument($entry.Record.Outbound)
-                $null = $worker.AddArgument($Binaries).AddArgument($ProbeUri).AddArgument($TimeoutMs)
+                $null = $worker.AddArgument($Binaries).AddArgument($ProbeUri).AddArgument($TimeoutMs).AddArgument($cancellation.Token)
+                $live = if ($ActiveConnection -and $entry.Record.Id -eq $ActiveConnection.ServerId -and
+                        $ProbeUri.AbsoluteUri -ceq 'https://cp.cloudflare.com/generate_204') { $ActiveConnection }
+                $null = $worker.AddArgument($live)
                 $entry.Handle = $worker.BeginInvoke()
                 $next++
             }
@@ -426,24 +581,27 @@ function Measure-ZapretVpnUrlLatency {
                     $active.RemoveAt($index)
                     $completed++
                 }
+                $r = $entry.Record
+                if (-not $r.Result) { $r.Result = [pscustomobject]@{ Status = 'ProbeError'; Milliseconds = $null } }
+                $r.Result = [pscustomobject]@{ Id = $r.Id; Milliseconds = $r.Result.Milliseconds; Status = $r.Result.Status }
+                if ($OnProgress) {
+                    try { & $OnProgress $completed $records.Count $r.Result | Out-Null } catch [IO.IOException] { }
+                }
             }
             if ($completed -eq $previous) { Start-Sleep -Milliseconds 40 }
-            elseif ($OnProgress) {
-                try { & $OnProgress $completed $records.Count | Out-Null } catch { }
-            }
         }
-        foreach ($record in $records) {
-            $measurement = $record.Result
-            [pscustomobject]@{
-                Id = $record.Id
-                Milliseconds = if ($measurement) { $measurement.Milliseconds } else { $null }
-                Status = if ($measurement) { $measurement.Status } else { 'ProbeError' }
-            }
-        }
+        foreach ($record in $records) { if ($record.Result) { $record.Result } }
     } finally {
-        foreach ($entry in $active) { $entry.Worker.Dispose() }
+        $cancellation.Cancel()
+        foreach ($entry in $active) {
+            if ($entry.Handle) {
+                try { $null = $entry.Worker.EndInvoke($entry.Handle) } catch { }
+            }
+            $entry.Worker.Dispose()
+        }
         $pool.Dispose()
+        $cancellation.Dispose()
     }
 }
 
-Export-ModuleMember -Function Measure-ZapretVpnUrlLatency, Initialize-VpnUrlTransport
+Export-ModuleMember -Function Measure-ZapretVpnUrlLatency, Initialize-VpnUrlTransport, Measure-ZapretVpnTcpFallback

@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$ValidateOnly,
-    [version]$AppVersion = '3.0.2',
+    [version]$AppVersion = '3.1.0',
     [string]$ManagerExecutable,
     [object]$AdminSession,
     [object]$UpdateController,
@@ -31,6 +31,9 @@ try {
 $script:controls = @{}
 foreach ($name in @(
     'PreferencesNav', 'PreferencesPage', 'LightTheme', 'DarkTheme', 'LaunchAtLogin', 'LivePingInterval',
+    'ManagerFrame','LocationPanel','LocationBackdrop','LocationProfile','LocationClose','LocationSearch','LocationSearchHint','LocationClear',
+    'LocationAuto','LocationBestText','LocationBestArrow','LocationBestPing','LocationRows','LocationNone','LocationProgressText','LocationProgress',
+    'LocationChoice','LocationSelect','LocationConnect','LocationCount','LocationPingAll','LocationPingLabel','LocationPingIcon',
     'HomeVpnPing','LiveVpnPing','HomeLocationRow','HomeServerPicker','HomeSwitchServer','HomeRefreshServers',
     'PageTitle', 'HomeNav', 'VpnNav', 'TestsNav', 'SiteMonitorNav', 'UpdatesNav', 'DnsNav', 'FaqNav',
     'ServiceSettingsNav', 'ServiceSettingsPage', 'ServiceSettingsForm', 'GameModePicker', 'GamePortRanges', 'GameTcpPorts', 'GameUdpPorts',
@@ -63,6 +66,9 @@ foreach ($name in @(
 
 Import-Module (Join-Path $appDirectory 'ZapretManager.Preferences.psm1') -ErrorAction Stop
 Import-Module (Join-Path $appDirectory 'ZapretManager.Theme.psm1') -Global -Force
+Import-Module (Join-Path $appDirectory 'ZapretManager.VpnLocations.psm1') -ErrorAction Stop
+$script:locations = New-ZmLocationModel '' @() $null
+$script:vpnPingRun = $null
 Import-Module (Join-Path $appDirectory 'ZapretManager.WorkerFiles.psm1') -Force
 Import-Module (Join-Path $appDirectory 'ZapretManager.AutotuneUi.psm1') -ErrorAction Stop
 Import-Module (Join-Path $appDirectory 'ZapretManager.SiteMonitorUi.psm1') -ErrorAction Stop
@@ -241,22 +247,223 @@ function Test-VpnServerList {
 
 function Get-VpnLatencyLabel {
     param($Latency)
-
-    switch (Get-PropertyValue $Latency 'Status') {
-        'Connected' {
-            if ($Latency.Milliseconds -lt 1) { '<1 мс' }
-            else { '{0} мс' -f $Latency.Milliseconds }
-        }
-        'Timeout' { 'нет замера' }
-        'Unreachable' { 'нет замера' }
-        'ProbeError' { 'ошибка замера' }
-        'Unsupported' { 'проверка недоступна' }
-    }
+    if ($Latency) { Get-ZmPingText $Latency.Status ([int]$Latency.Milliseconds) }
 }
 
 function Get-FastestVpnServer {
-    $items = $script:controls.VpnServerPicker.Items
-    if ($items.Count -gt 0 -and $null -ne $items[0].LatencyMs) { $items[0] }
+    if ($script:locations -and $script:locations.Best -and $script:locations.Best.Status -eq 'Connected') {
+        $script:locations.Best
+    }
+}
+
+function Get-LocationActiveId {
+    if ((Get-PropertyValue $script:managedVpn 'Running') -and
+        (Get-PropertyValue $script:managedVpn 'ProfileId') -eq $script:locations.ProfileId) {
+        return [string](Get-PropertyValue $script:managedVpn 'ServerId')
+    }
+    ''
+}
+
+function Update-LocationActions {
+    $ui = $script:controls
+    $state = $script:locations
+    $id = Get-LocationActiveId
+    if ($state.ActiveId -ne $id) {
+        if ($state.Index.ContainsKey($state.ActiveId)) {
+            $old = $state.Index[$state.ActiveId]
+            $old.Row.Active = $false
+            if (-not $script:vpnPingRun) {
+                $readings = $script:vpnLatencies[$state.ProfileId]
+                $oldResult = if ($readings) { $readings[$state.ActiveId] }
+                Set-ZmLocationResult $old $oldResult
+                if ($state.Checked) { Update-ZmLocationOrder $state }
+            }
+        }
+        $state.ActiveId = $id
+        if ($state.Index.ContainsKey($id)) { $state.Index[$id].Row.Active = $true }
+    }
+    $job = $script:vpnPingRun
+    $checking = $null -ne $job -and $job.VpnProfileId -eq $state.ProfileId
+    $ui.VpnPingButton.Content = if ($checking) { if ($job.Stopping) { 'Остановка…' } else { 'Остановить проверку' } }
+        else { 'Проверить пинг' }
+    if ($job) { $ui.VpnPingButton.IsEnabled = $checking -and -not $job.Stopping }
+    if ($ui.LocationPanel.Visibility -ne 'Visible') { return }
+    $row = $ui.LocationRows.SelectedItem
+    $canChoose = $null -ne $row -and $ui.VpnServerPicker.IsEnabled
+    $connected = $row -and $row.Id -eq $id
+    $ui.LocationChoice.Text = if ($row) { $row.DisplayName } else { '—' }
+    $ui.LocationChoice.ToolTip = $ui.LocationChoice.Text
+    $ui.LocationSelect.IsEnabled = $canChoose
+    $ui.LocationConnect.IsEnabled = $canChoose -and $script:vpnEngineLoaded -and -not $connected
+    $ui.LocationConnect.Content = if ($connected) { 'Подключён' }
+        elseif (Get-PropertyValue $script:managedVpn 'Running') { 'Сменить сервер' } else { 'Подключить' }
+    $ui.LocationClear.Visibility = if ($ui.LocationSearch.Text) { 'Visible' } else { 'Collapsed' }
+    $ui.LocationSearchHint.Visibility = if ($ui.LocationSearch.Text) { 'Collapsed' } else { 'Visible' }
+    $ui.LocationNone.Visibility = if ($state.View.Count) { 'Collapsed' } else { 'Visible' }
+    $ui.LocationCount.Text = if ($state.Query) { "Найдено $($state.View.Count) из $($state.Index.Count)" } else { "Все серверы · $($state.Index.Count)" }
+    $ui.LocationProgressText.Text = if ($checking) { "Проверено $($job.Results.Count) из $($job.Total)" }
+        elseif ($state.Checked -and $state.View.Count -and $state.View[0].Status -eq 'AccessDenied') { 'Windows отклонила подключение (10013)' }
+        elseif ($state.Checked) { 'По задержке · сначала HTTPS' } else { 'Задержка' }
+    $ui.LocationPingLabel.Text = if ($checking) { if ($job.Stopping) { 'Остановка…' } else { 'Остановить' } } else { 'Проверить пинг' }
+    $ui.LocationPingIcon.Text = if ($checking) { [char]0xE71A } else { [char]0xE72C }
+    $ui.LocationPingAll.ToolTip = if ($checking) { 'Остановить проверку и оставить готовые результаты' }
+        else { 'Проверить все серверы. Для повторного замера одного сервера нажмите на его задержку.' }
+    $ui.LocationPingAll.IsEnabled = $ui.VpnPingButton.IsEnabled
+    $ui.LocationProgress.Visibility = if ($checking) { 'Visible' } else { 'Collapsed' }
+    if ($checking) {
+        $ui.LocationProgress.Maximum = $job.Total
+        $ui.LocationProgress.Value = $job.Results.Count
+    }
+    $best = Get-FastestVpnServer
+    $ui.LocationBestPing.Visibility = if ($best) { 'Visible' } else { 'Collapsed' }
+    $ui.LocationBestArrow.Visibility = if ($best -or $checking) { 'Collapsed' } else { 'Visible' }
+    $ui.LocationBestPing.Content = $best
+    $ui.LocationBestText.Text = if ($best) { $best.DisplayName }
+        elseif ($checking) { 'Ищем лучший отклик через VPN…' }
+        elseif ($state.Checked) { 'Нет ответа по HTTPS. Проверить ещё раз' }
+        else { 'Проверить серверы и найти самый быстрый' }
+    $ui.LocationAuto.IsEnabled = [bool]$best -or (-not $job -and $ui.VpnPingButton.IsEnabled)
+    $ui.LocationAuto.ToolTip = if ($best) { 'Выбрать сервер с наименьшей задержкой HTTPS' }
+        else { 'Результаты TCP не участвуют в выборе оптимальной локации.' }
+}
+
+function Set-SelectedLocation {
+    param([string]$Id)
+    if (-not $script:locations.Index.ContainsKey($Id)) { return }
+    $script:controls.VpnServerPicker.Content = $script:locations.Index[$Id]
+    Save-VpnLocation
+    Set-VpnButtons
+}
+
+function Show-LocationPicker {
+    param($Origin)
+    $ui = $script:controls
+    $state = $script:locations
+    if (-not $ui.VpnServerPicker.IsEnabled -or -not $state.Index.Count) { return }
+    $state.Origin = $Origin
+    $ui.LocationProfile.Text = $ui.VpnProfileList.SelectedItem.Name
+    $ui.LocationSearch.Clear()
+    $ui.LocationRows.ItemsSource = $state.View
+    $ui.LocationRows.SelectedValue = $ui.VpnServerPicker.Content.Id
+    $ui.ManagerFrame.IsHitTestVisible = $false
+    $ui.LocationPanel.Visibility = 'Visible'
+    Update-LocationActions
+    $null = $ui.LocationSearch.Focus()
+    if ($ui.LocationRows.SelectedItem) { $ui.LocationRows.ScrollIntoView($ui.LocationRows.SelectedItem) }
+    if (-not $script:vpnPingRun -and -not $script:vpnLatencies.ContainsKey($state.ProfileId)) {
+        Start-LocationPing
+    }
+}
+
+function Close-LocationPicker {
+    param([switch]$Apply, [switch]$Connect)
+    $ui = $script:controls
+    if ($ui.LocationPanel.Visibility -ne 'Visible') { return }
+    $picked = $ui.LocationRows.SelectedItem
+    if ($Apply -and (-not $picked -or -not $ui.LocationSelect.IsEnabled)) { return }
+    if ($Connect -and -not $ui.LocationConnect.IsEnabled) { return }
+    $ui.LocationPanel.Visibility = 'Collapsed'
+    $ui.ManagerFrame.IsHitTestVisible = $true
+    if ($Apply) { Set-SelectedLocation $picked.Id }
+    if ($script:locations.Origin) { $null = $script:locations.Origin.Focus() }
+    if ($Connect) { Connect-SelectedVpn }
+}
+
+function Start-LocationPing {
+    param([string]$ServerId)
+    $profile = $script:controls.VpnProfileList.SelectedItem
+    if (-not $profile -or $script:vpnPingRun -or -not $script:controls.VpnPingButton.IsEnabled) { return }
+    if ($ServerId -and -not $script:locations.Index.ContainsKey($ServerId)) { return }
+    Start-ManagerAction -Action VpnPing -VpnProfileId $profile.Id -VpnServerId $ServerId
+}
+
+function Show-LocationProgress {
+    param($Job)
+    if ($Job.VpnProfileId -ne $script:locations.ProfileId) { return }
+    $state = $script:locations
+    $state.Best = $null
+    $selectedId = $script:controls.LocationRows.SelectedValue
+    $state.View.Sort = 'DisplayOrder ASC'
+    if ($selectedId) { $script:controls.LocationRows.SelectedValue = $selectedId }
+    foreach ($row in $state.Table.DefaultView) {
+        if ($Job.VpnServerId -and $row.Id -ne $Job.VpnServerId) { continue }
+        $next = if ($Job.Results.ContainsKey($row.Id)) { $Job.Results[$row.Id] }
+            else { [pscustomobject]@{Status='Pending';Milliseconds=$null} }
+        Set-ZmLocationResult $row $next
+    }
+}
+
+function Request-StopVpnPing {
+    param([switch]$Discard)
+    $job = $script:vpnPingRun
+    if (-not $job) { return }
+    if ($Discard) { $job.Discard = $true }
+    if ($job.Stopping) { return }
+    try {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $job.Result))
+        [IO.File]::WriteAllText($job.CancelPath, '')
+        $job.Stopping = $true
+        Update-LocationActions
+    } catch { Set-UiStatus 'Не удалось остановить проверку пинга.' -Failure }
+}
+
+function Receive-LocationPing {
+    $job = $script:vpnPingRun
+    if (-not $job) { return }
+    $same = -not $job.Discard -and $job.VpnProfileId -eq $script:locations.ProfileId
+    if (-not $job.Process.HasExited) {
+        if (-not $same -or -not [IO.File]::Exists($job.Progress)) { return }
+        try {
+            $text = [IO.File]::ReadAllText($job.Progress)
+            if ($text.Length -le $job.Offset) { return }
+            $end = $text.LastIndexOf([char]10) + 1
+            if ($end -le $job.Offset) { return }
+            foreach ($line in ($text.Substring($job.Offset, $end-$job.Offset) -split '[\r\n]+')) {
+                if ($line -cnotmatch '^([a-f0-9]{64}) (Connected|TcpOnly|AccessDenied|Timeout|Unreachable|ProbeError|Unsupported) (\d{0,6})$') { continue }
+                $id = $Matches[1]
+                $result = [pscustomobject]@{ Id=$id; Status=$Matches[2]; Milliseconds=if ($Matches[3]) { [int]$Matches[3] } }
+                $job.Results[$id] = $result
+                Set-ZmLocationResult $script:locations.Index[$id] $result
+            }
+            $job.Offset = $end
+            if (-not $script:run -and -not $job.Stopping) { Set-UiStatus "Проверка VPN · $($job.Results.Count) из $($job.Total)" }
+            Update-LocationActions
+        } catch [IO.IOException] { }
+        return
+    }
+    $script:vpnPingRun = $null
+    try {
+        if ($job.Discard) { return }
+        $summary = [IO.File]::ReadAllText($job.Result) | ConvertFrom-Json -ErrorAction Stop
+        if ($job.Process.ExitCode -ne 0 -or -not $summary.Success) { throw 'Measurement failed.' }
+        # The final result is authoritative, also when the last line was still being written.
+        $results = @{}
+        if (($job.VpnServerId -or $summary.Cancelled) -and $script:vpnLatencies.ContainsKey($job.VpnProfileId)) {
+            $results = $script:vpnLatencies[$job.VpnProfileId].Clone()
+        }
+        foreach ($sample in $summary.Latencies) { $results[$sample.Id] = $sample }
+        $script:vpnLatencies[$job.VpnProfileId] = $results
+        if ($same -and -not $script:run) { Set-UiStatus (Get-VpnSafeMessage $summary.Message) }
+    } catch {
+        if ($same) { Set-UiStatus 'Не удалось завершить проверку серверов VPN. Попробуйте ещё раз.' -Failure }
+    } finally {
+        $job.Process.Dispose()
+        Remove-Item -LiteralPath @($job.Result, $job.Progress, $job.CancelPath, "$($job.Result).tmp") -ErrorAction SilentlyContinue
+        if ($same) {
+            $cache = $script:vpnLatencies[$job.VpnProfileId]
+            $pick = $script:controls.LocationRows.SelectedValue
+            foreach ($row in $script:locations.Table.DefaultView) {
+                $saved = if ($cache) { $cache[$row.Id] }
+                Set-ZmLocationResult $row $saved
+            }
+            Update-ZmLocationOrder $script:locations
+            if ($pick) {
+                $script:controls.LocationRows.SelectedValue = $pick
+                if ($script:controls.LocationRows.SelectedItem) { $script:controls.LocationRows.ScrollIntoView($script:controls.LocationRows.SelectedItem) }
+            }
+        }
+        Set-VpnButtons
+    }
 }
 
 function Set-VpnButtons {
@@ -265,7 +472,7 @@ function Set-VpnButtons {
     $subscription = Test-VpnSubscription $profile
     $serverList = Test-VpnServerList $profile
     $yaml = (Get-PropertyValue $profile 'Scheme') -eq 'yaml'
-    $server = $script:controls.VpnServerPicker.SelectedItem
+    $server = $script:controls.VpnServerPicker.Content
     $fastestServer = Get-FastestVpnServer
     $running = [bool](Get-PropertyValue $script:managedVpn 'Running')
     $activeProfile = [string](Get-PropertyValue $script:managedVpn 'ProfileId')
@@ -283,7 +490,8 @@ function Set-VpnButtons {
     $script:controls.VpnCopyButton.Visibility = if ($yaml) { 'Collapsed' } else { 'Visible' }
     $script:controls.VpnRemoveButton.IsEnabled = $storageReady -and $null -ne $profile -and
         (-not $running -or $activeProfile -ne (Get-PropertyValue $profile 'Id'))
-    $script:controls.VpnServerPicker.IsEnabled = $storageReady -and $script:controls.VpnServerPicker.Items.Count -gt 0
+    $script:controls.VpnServerPicker.IsEnabled = $storageReady -and $script:locations.Index.Count -gt 0
+    $script:controls.VpnServerPicker.Visibility = if ($server) { 'Visible' } else { 'Collapsed' }
     $script:controls.VpnRefreshButton.IsEnabled = $engineReady -and $null -ne $profile -and $subscription
     $script:controls.VpnRefreshButton.Visibility = if ($subscription) { 'Visible' } else { 'Collapsed' }
     $canSelectServer = $null -ne $profile -and (-not $serverList -or $null -ne $server)
@@ -304,7 +512,7 @@ function Set-VpnButtons {
     $script:controls.VpnConnectFastestButton.Visibility = if ($serverList) { 'Visible' } else { 'Collapsed' }
     $script:controls.VpnConnectFastestButton.IsEnabled = $engineReady -and $null -ne $fastestServer -and
         (-not $sameProfile -or $fastestServer.Id -ne $activeServer)
-    $script:controls.VpnConnectFastestButton.ToolTip = if ($fastestServer) { "$($fastestServer.Name) · $($fastestServer.Latency) по последней проверке HTTPS" }
+    $script:controls.VpnConnectFastestButton.ToolTip = if ($fastestServer) { "$($fastestServer.DisplayName) · $($fastestServer.Latency) по последней проверке HTTPS" }
         else { 'Сначала получите результат проверки задержки.' }
     $script:controls.VpnDisconnectButton.IsEnabled = $idle -and $script:vpnEngineLoaded -and $running
     $script:controls.HomeVpnToggleButton.IsEnabled = $idle -and ($script:vpnStorageLoaded -or $running)
@@ -317,7 +525,8 @@ function Set-VpnButtons {
     if ($script:controls.HomeVpnToggleButton.Tag -ne $running) {
         $script:controls.HomeVpnToggleButton.Tag = $running
     }
-    $shownServer = if ($running) { [string](Get-PropertyValue $script:managedVpn 'ServerName') }
+    $shownServer = if ($sameProfile -and $script:locations.Index.ContainsKey($activeServer)) { $script:locations.Index[$activeServer].DisplayName }
+        elseif ($running) { [string](Get-PropertyValue $script:managedVpn 'ServerName') }
         else { [string](Get-PropertyValue $server 'Name') }
     $script:controls.HomeVpnProfile.Text = if ($profile) { "Профиль: $($profile.Name)" }
         elseif ($running) { 'Профиль недоступен' } else { 'Профиль не выбран' }
@@ -332,36 +541,34 @@ function Set-VpnButtons {
         $script:controls.HomeVpnServer.Text
     ) | Where-Object { $_ }) -join [Environment]::NewLine
 
-    $latencyText = [string](Get-PropertyValue $server 'Latency')
-    if (-not $serverList -and $profile -and $script:vpnLatencies.ContainsKey($profile.Id)) {
-        $latencyText = Get-VpnLatencyLabel ($script:vpnLatencies[$profile.Id] | Select-Object -First 1)
+    $result = if ($profile -and $script:vpnLatencies.ContainsKey($profile.Id)) {
+        $currentResults = $script:vpnLatencies[$profile.Id]
+        if ($server) { $currentResults[$server.Id] }
+        elseif (-not $serverList) { $currentResults.Values | Select-Object -First 1 }
     }
-    $script:controls.VpnLatencyText.Text = if ($latencyText) { "Последняя ручная проверка · $latencyText" } else { '' }
-    $script:controls.VpnLatencyText.ToolTip = if ($latencyText -eq 'нет замера') {
-        'Тестовые сайты не дали измерить задержку. Можно выбрать сервер и подключиться к нему вручную.'
-    }
+    $latencyText = Get-VpnLatencyLabel $result
+    $script:controls.VpnLatencyText.Text = if ($latencyText) { "Последняя проверка · $latencyText" } else { '' }
+    $script:controls.VpnLatencyText.ToolTip = if ($result) { Get-ZmPingHint $result.Status }
     $script:controls.VpnLatencyText.Visibility = if ($latencyText) { 'Visible' } else { 'Collapsed' }
+    Update-LocationActions
 }
 
 function Save-VpnLocation {
     if ($script:updatingLocations -or $script:updatingVpnProfiles) { return }
     $selectedProfile = $script:controls.VpnProfileList.SelectedItem
     if (-not $selectedProfile) { return }
-    $selectedServer = $script:controls.VpnServerPicker.SelectedItem
+    $selectedServer = $script:controls.VpnServerPicker.Content
     try { Set-ManagerVpnChoice $selectedProfile.Id ([string](Get-PropertyValue $selectedServer 'Id')) }
     catch { Set-UiStatus 'Не удалось сохранить выбранную локацию VPN.' -Failure }
 }
 
 function Update-VpnServers {
-    $profile = $script:controls.VpnProfileList.SelectedItem
-    $picker = $script:controls.VpnServerPicker
-    $previous = ''
-    $previousItem = $null
+    $ui = $script:controls
+    $profile = $ui.VpnProfileList.SelectedItem
+    $picker = $ui.VpnServerPicker
     $profileId = [string](Get-PropertyValue $profile 'Id')
-    if ($profileId -and $picker.Tag -eq $profileId) {
-        $previousItem = $picker.SelectedItem
-        $previous = [string](Get-PropertyValue $previousItem 'Id')
-    }
+    $previousItem = if ($script:locations.ProfileId -eq $profileId) { $picker.Content }
+    $previous = [string](Get-PropertyValue $previousItem 'Id')
     if (-not $previous -and $profileId) {
         $choice = Get-ManagerVpnChoice $profileId
         $previous = [string](Get-PropertyValue $choice 'ServerId')
@@ -369,58 +576,33 @@ function Update-VpnServers {
             $previous = [string](Get-PropertyValue $script:managedVpn 'ServerId')
         }
     }
-    $hint = $script:controls.VpnServerHint
+    if ($script:vpnPingRun -and $script:vpnPingRun.VpnProfileId -ne $profileId) { Request-StopVpnPing }
+    $hint = $ui.VpnServerHint
     $servers = @()
     try {
-        if ($null -eq $profile) { $hint.Text = 'Выберите профиль.' }
+        if (-not $profile) { $hint.Text = 'Выберите профиль.' }
         elseif (Test-VpnServerList $profile) {
-            $latencies = @{}
-            foreach ($entry in $script:vpnLatencies[$profile.Id]) { $latencies[$entry.Id] = $entry }
-            $sourceOrder = 0
-            $servers = @(
-                foreach ($item in Get-ZapretVpnServers -Id $profile.Id) {
-                    $result = $latencies[$item.Id]
-                    $latencyMs = if ((Get-PropertyValue $result 'Status') -eq 'Connected') { $result.Milliseconds }
-                    [pscustomobject]@{
-                        Id = $item.Id
-                        Name = $item.Name
-                        Protocol = $item.Protocol
-                        Latency = Get-VpnLatencyLabel $result
-                        LatencyMs = $latencyMs
-                        SourceOrder = $sourceOrder
-                    }
-                    $sourceOrder++
-                }
-            )
-            if ($latencies.Count -gt 0) {
-                $servers = @($servers | Sort-Object @{ Expression = {
-                    if ($null -eq $_.LatencyMs) { [double]::PositiveInfinity } else { [double]$_.LatencyMs }
-                } }, SourceOrder)
-            }
-            $hint.Text = if (Test-VpnSubscription $profile) {
-                if ($servers.Count -gt 0) { "Серверов в подписке: $($servers.Count)." }
-                else { 'Нажмите «Загрузить серверы», чтобы получить список подписки.' }
-            } else { "Серверов из YAML: $($servers.Count)." }
-        } else {
-            $hint.Text = 'Сервер указан в ссылке профиля.'
-        }
+            $servers = @(Get-ZapretVpnServers -Id $profile.Id)
+            $hint.Text = if ($servers.Count) { "Серверов: $($servers.Count). Нажмите на локацию для выбора и проверки." }
+                elseif (Test-VpnSubscription $profile) { 'Нажмите «Загрузить серверы», чтобы получить список подписки.' }
+                else { 'Нет серверов в профиле YAML.' }
+        } else { $hint.Text = 'Сервер указан в ссылке профиля.' }
+        $model = New-ZmLocationModel $profileId $servers $script:vpnLatencies[$profileId]
     } catch {
         $hint.Text = 'Не удалось прочитать серверы профиля.'
+        $model = New-ZmLocationModel $profileId @() $null
     }
-    $script:updatingLocations = $true
-    try {
-        $picker.Tag = $profileId
-        $picker.ItemsSource = $servers
-        if ($previous -and @($servers | Where-Object Id -eq $previous).Count -eq 1) {
-            $picker.SelectedValue = $previous
-        } elseif ($servers.Count -gt 0) {
-            $sameName = @($servers | Where-Object { $previousItem -and $_.Name -ceq $previousItem.Name -and $_.Protocol -eq $previousItem.Protocol })
-            if ($sameName.Count -eq 1) { $picker.SelectedItem = $sameName[0] }
-            else { $picker.SelectedIndex = 0 }
+    $script:locations = $model
+    $ui.LocationRows.ItemsSource = $null
+    Update-ZmLocationOrder $model
+    $picker.Content = if ($model.Index.ContainsKey($previous)) { $model.Index[$previous] }
+        elseif ($model.Index.Count) {
+            $same = @(if ($previousItem) { $model.Table.DefaultView | Where-Object { $_.Name -ceq $previousItem.Name -and $_.Protocol -eq $previousItem.Protocol } })
+            if ($same.Count -eq 1) { $same[0] } else { $model.View[0] }
         }
-    } finally { $script:updatingLocations = $false }
+    if ($script:vpnPingRun -and $script:vpnPingRun.VpnProfileId -eq $profileId) { Show-LocationProgress $script:vpnPingRun }
     Save-VpnLocation
-    $script:controls.VpnRefreshButton.Content = if ($servers.Count -gt 0) { 'Обновить серверы' } else { 'Загрузить серверы' }
+    $ui.VpnRefreshButton.Content = if ($servers.Count -gt 0) { 'Обновить серверы' } else { 'Загрузить серверы' }
     Set-VpnButtons
 }
 
@@ -580,7 +762,7 @@ function Save-VpnRoutingForm {
 function Connect-SelectedVpn {
     $profile = $script:controls.VpnProfileList.SelectedItem
     if ($script:controls.VpnConnectButton.IsEnabled -and $profile) {
-        Start-ManagerAction -Action VpnConnect -VpnProfileId $profile.Id -VpnServerId ([string](Get-PropertyValue $script:controls.VpnServerPicker.SelectedItem 'Id'))
+        Start-ManagerAction -Action VpnConnect -VpnProfileId $profile.Id -VpnServerId ([string](Get-PropertyValue $script:controls.VpnServerPicker.Content 'Id'))
     }
 }
 
@@ -588,8 +770,9 @@ function Close-LiveVpnProbe {
     if ($script:liveProbe) {
         $probe = $script:liveProbe
         $script:liveProbe = $null
-        try { if (-not $probe.Handle.IsCompleted) { $probe.Shell.Stop() } }
-        finally { $probe.Shell.Dispose() }
+        try {
+            if (-not $probe.Handle.IsCompleted) { $probe.Stop.Cancel(); $probe.Shell.Stop() }
+        } finally { $probe.Shell.Dispose(); $probe.Stop.Dispose() }
     }
 }
 
@@ -598,6 +781,10 @@ function Show-LiveVpnReading {
     foreach ($control in $script:controls.HomeVpnPing, $script:controls.LiveVpnPing) {
         $control.Visibility = if ($Reading) { 'Visible' } else { 'Collapsed' }
         $control.Text = $Reading
+        if ($control -eq $script:controls.HomeVpnPing) {
+            $control.Foreground = if ($Reading -like 'HTTPS · * мс') { '#75E3C1' }
+                elseif ($Reading -like 'Нет доступа*') { '#FFD28B' } else { '#D2E6EE' }
+        }
         $control.ToolTip = if ($Hint) { $Hint } elseif ($Reading) {
             'Время ответа HTTPS через активный сервер. Проверено в ' + (Get-Date -Format 'HH:mm:ss')
         } else { $null }
@@ -615,7 +802,7 @@ function Update-LiveVpnProbe {
         $script:liveTarget = $key
         $script:lastLiveSample = $null
         $script:nextLivePing = $now
-        if ($script:liveProbe) { $script:liveProbe.Obsolete = $true }
+        if ($script:liveProbe) { $script:liveProbe.Obsolete = $true; $script:liveProbe.Stop.Cancel() }
         if ($key -and $legacy) {
             Show-LiveVpnReading 'Для замера переподключите VPN' 'Соединение запущено в старой версии. Один раз отключите и включите VPN в менеджере. Во время переподключения трафик может пойти напрямую.'
         } else { Show-LiveVpnReading '' }
@@ -625,12 +812,22 @@ function Update-LiveVpnProbe {
         if (-not $probe.Handle.IsCompleted) { return }
         $hint = ''
         $measured = $false
+        $reading = $null
         try {
             $elapsed = $probe.Shell.EndInvoke($probe.Handle)
             if ($probe.Shell.Streams.Error.Count) { throw $probe.Shell.Streams.Error[0].Exception }
-            if ($probe.Shell.HadErrors -or $elapsed.Count -ne 1 -or [int]$elapsed[0] -lt 1) { throw 'Missing latency result' }
-            $label = 'HTTPS · ' + ([int]$elapsed[0]).ToString() + ' мс'
-            $measured = $true
+            if ($probe.Shell.HadErrors -or $elapsed.Count -ne 1) { throw 'Missing latency result' }
+            $reading = if ($elapsed[0] -is [int]) { [pscustomobject]@{Status='Connected';Milliseconds=$elapsed[0]} }
+                else { $elapsed[0] }
+            if ($reading.Status -eq 'AccessDenied') {
+                $label = 'Нет доступа · 10013'
+                $hint = Get-ZmPingHint 'AccessDenied'
+            } elseif ($reading.Status -in 'Connected','TcpOnly' -and [int]$reading.Milliseconds -gt 0) {
+                $method = if ($reading.Status -eq 'TcpOnly') { 'TCP' } else { 'HTTPS' }
+                $label = "$method · $($reading.Milliseconds) мс"
+                if ($method -eq 'TCP') { $hint = Get-ZmPingHint 'TcpOnly' }
+                $measured = $true
+            } else { throw 'Invalid measurement' }
         } catch {
             $reason = $_.Exception.GetBaseException()
             if ($reason.GetType().FullName -eq 'ZapretManager.VpnEndpointException') {
@@ -645,26 +842,38 @@ function Update-LiveVpnProbe {
         } finally { Close-LiveVpnProbe }
         if (-not $probe.Obsolete -and $key -and $key -ceq $probe.Target) {
             if ($measured) {
-                $script:lastLiveSample = [pscustomobject]@{ Ms = [int]$elapsed[0]; Time = (Get-Date -Format 'HH:mm:ss') }
-            } elseif ($script:lastLiveSample) {
+                $script:lastLiveSample = [pscustomobject]@{ Ms = [int]$reading.Milliseconds; Time = (Get-Date -Format 'HH:mm:ss'); Method = $method }
+            } elseif ($script:lastLiveSample -and -not $reading) {
                 $last = $script:lastLiveSample
-                $label = "Было $($last.Ms) мс в $($last.Time)"
+                $prefix = if ($last.Method -eq 'TCP') { 'TCP · ' } else { '' }
+                $label = "$($prefix)Было $($last.Ms) мс в $($last.Time)"
                 $hint += " Последний успешный замер в $($last.Time)."
             }
             Show-LiveVpnReading $label $hint
+            $id = Get-LocationActiveId
+            if ($reading -and -not $script:vpnPingRun -and $id -and $script:locations.Index.ContainsKey($id)) {
+                Set-ZmLocationResult $script:locations.Index[$id] $reading
+                if ($script:locations.Checked) { Update-ZmLocationOrder $script:locations }
+                Set-VpnButtons
+            }
             # A slow probe must not immediately launch another one on the same connection.
             if ($now -ge $script:nextLivePing) { $script:nextLivePing = $now.AddSeconds($script:pingSeconds) }
         }
     }
     if (-not $key -or $legacy -or $now -lt $script:nextLivePing -or (Get-PropertyValue $script:run 'Action') -in 'VpnConnect','VpnDisconnect') { return }
+    if ($script:vpnPingRun -and $script:vpnPingRun.VpnProfileId -eq $script:managedVpn.ProfileId -and
+            (-not $script:vpnPingRun.VpnServerId -or $script:vpnPingRun.VpnServerId -eq $script:managedVpn.ServerId) -and
+            -not $script:vpnPingRun.Results.ContainsKey([string]$script:managedVpn.ServerId)) { return }
     $script:nextLivePing = $now.AddSeconds($script:pingSeconds)
     $shell = [PowerShell]::Create()
+    $stop = [Threading.CancellationTokenSource]::new()
     try {
         $null = $shell.AddCommand('Import-Module').AddParameter('Name', (Join-Path $appDirectory 'ZapretManager.VpnEngine.psm1')).AddParameter('ErrorAction','Stop')
-        $null = $shell.AddStatement().AddCommand('Measure-ZapretActiveVpnLatency')
+        $null = $shell.AddStatement().AddCommand('Measure-ZapretActiveVpnLatency').AddParameter('Detailed',$true).AddParameter('Stop',$stop.Token)
         $handle = $shell.BeginInvoke()
-        $script:liveProbe = [pscustomobject]@{ Shell=$shell; Handle=$handle; Target=$key; Obsolete=$false }
+        $script:liveProbe = [pscustomobject]@{ Shell=$shell; Handle=$handle; Target=$key; Obsolete=$false; Stop=$stop }
     } catch {
+        $stop.Dispose()
         $shell.Dispose()
         Show-LiveVpnReading 'Замер недоступен' 'Не удалось запустить фоновую проверку. Менеджер повторит попытку автоматически.'
     }
@@ -687,6 +896,8 @@ function Update-ManagedVpnStatus {
             $status.Foreground = '#146047'
             $script:controls.ManagedVpnPill.Background = '#DDF5EA'
             $server = [string](Get-PropertyValue $script:managedVpn 'ServerName')
+            $displayId = Get-LocationActiveId
+            if ($displayId -and $script:locations.Index.ContainsKey($displayId)) { $server = $script:locations.Index[$displayId].DisplayName }
             $details.Text = if ($server) { "Сервер: $server" } else { 'Туннель работает.' }
             if ($engineDetails) { $details.Text += " · $engineDetails" }
             if (Get-PropertyValue $script:managedVpn 'NeedsReconnect') {
@@ -1766,6 +1977,10 @@ function Start-ManagerAction {
     )
 
     if ($null -ne $script:appUpdateInstallTask) { return }
+    if ($Action -eq 'VpnPing' -and $script:vpnPingRun) { return }
+    if ($Action -in 'VpnRefresh','VpnConnect','VpnDisconnect','TestAll','TestActive','Autotune' -and $script:vpnPingRun) {
+        Request-StopVpnPing -Discard:($Action -eq 'VpnRefresh')
+    }
     $isAppUpdate = $Action -eq 'CheckAppUpdate'
     if ($isAppUpdate) {
         if ($null -ne $script:appUpdateRun) { return }
@@ -1883,7 +2098,23 @@ function Start-ManagerAction {
             VpnProfileId = $VpnProfileId
             AutomaticStartupCheck = [bool]$AutomaticStartupCheck
         }
-        if ($isAppUpdate) {
+        if ($Action -eq 'VpnPing') {
+            # Pings have their own non-elevated worker. Do not lock the VPN controls
+            # or other pages while checking a long subscription.
+            $count = if ($VpnServerId) { 1 } else { [Math]::Max(1, $script:locations.Index.Count) }
+            $script:vpnPingRun = [pscustomobject]@{
+                Process=$process; Result=$resultPath; Progress="$resultPath.progress"; CancelPath="$resultPath.cancel"
+                VpnProfileId=$VpnProfileId; VpnServerId=$VpnServerId; Stopping=$false; Discard=$false
+                Total=$count; Offset=0; Results=@{}
+            }
+            if ($script:liveProbe -and $VpnProfileId -eq (Get-PropertyValue $script:managedVpn 'ProfileId') -and
+                    (-not $VpnServerId -or $VpnServerId -eq (Get-PropertyValue $script:managedVpn 'ServerId'))) {
+                $script:liveProbe.Obsolete = $true
+                $script:liveProbe.Stop.Cancel()
+            }
+            Show-LocationProgress $script:vpnPingRun
+            Set-VpnButtons
+        } elseif ($isAppUpdate) {
             $script:appUpdateRun = $operation
             Update-AppUpdateControls
         } else {
@@ -2034,9 +2265,6 @@ function Receive-ManagerAction {
         if ($exitCode -eq 0 -and (Get-PropertyValue $summary 'Success') -eq $true) {
             if ($operation.Action -eq 'VpnRefresh') {
                 $script:vpnLatencies.Remove($operation.VpnProfileId)
-                Update-VpnServers
-            } elseif ($operation.Action -eq 'VpnPing') {
-                $script:vpnLatencies[$operation.VpnProfileId] = @(Get-PropertyValue $summary 'Latencies')
                 Update-VpnServers
             }
             if (-not $message) { $message = 'Готово.' }
@@ -2298,9 +2526,78 @@ $vpnProfileMenu.Items[0].Add_Click({
     param($sender)
     Show-VpnProfileRename $sender.Tag
 })
-$script:controls.VpnServerPicker.Add_SelectionChanged({
-    if (-not $script:updatingLocations) { Save-VpnLocation; Set-VpnButtons }
+$script:controls.VpnServerPicker.Add_Click({ param($sender) Show-LocationPicker $sender })
+$script:controls.HomeServerPicker.Add_Click({ param($sender) Show-LocationPicker $sender })
+$script:controls.LocationClose.Add_Click({ Close-LocationPicker })
+$script:controls.LocationBackdrop.Add_MouseLeftButtonDown({ Close-LocationPicker })
+$script:controls.LocationClear.Add_Click({
+    $script:controls.LocationSearch.Clear()
+    $null = $script:controls.LocationSearch.Focus()
 })
+$script:controls.LocationSearch.Add_TextChanged({
+    $list = $script:controls.LocationRows
+    $state = $script:locations
+    $pick = $list.SelectedValue
+    Set-ZmLocationFilter $state $script:controls.LocationSearch.Text
+    if ($pick) { $list.SelectedValue = $pick }
+    if ($list.SelectedIndex -lt 0 -and $list.Items.Count) { $list.SelectedIndex = 0 }
+    if ($list.SelectedItem) { $list.ScrollIntoView($list.SelectedItem) }
+    Update-LocationActions
+})
+$script:controls.LocationRows.Add_SelectionChanged({ Update-LocationActions })
+$script:controls.LocationRows.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
+    param($sender,$eventArgs)
+    $source = $eventArgs.OriginalSource
+    if ($source -is [Windows.Controls.Button] -and $source.Tag -eq 'PingLocation') {
+        $eventArgs.Handled = $true
+        Start-LocationPing $source.Content.Id
+    }
+})
+$script:controls.LocationRows.Add_MouseDoubleClick({
+    param($sender,$eventArgs)
+    $row = [Windows.Controls.ItemsControl]::ContainerFromElement($sender,$eventArgs.OriginalSource)
+    if ($row -and -not $eventArgs.Handled -and -not ($eventArgs.OriginalSource -is [Windows.Controls.Button])) {
+        $node = $eventArgs.OriginalSource
+        while ($node -and $node -ne $row) {
+            if ($node -is [Windows.Controls.Button]) { return }
+            $node = [Windows.Media.VisualTreeHelper]::GetParent($node)
+        }
+        Close-LocationPicker -Apply
+    }
+})
+$script:controls.LocationPanel.Add_PreviewKeyDown({
+    param($sender,$eventArgs)
+    $ui = $script:controls
+    if ($eventArgs.Key -eq 'Escape') { $eventArgs.Handled = $true; Close-LocationPicker }
+    elseif ($ui.LocationSearch.IsKeyboardFocused -and $eventArgs.Key -in 'Up','Down') {
+        $eventArgs.Handled = $true
+        $list = $ui.LocationRows
+        if (-not $list.Items.Count) { return }
+        $shift = if ($eventArgs.Key -eq 'Down') { 1 } else { -1 }
+        $list.SelectedIndex = [Math]::Max(0,[Math]::Min($list.Items.Count-1, $list.SelectedIndex + $shift))
+        $list.ScrollIntoView($list.SelectedItem)
+    } elseif ($eventArgs.Key -eq 'Return' -and ($ui.LocationSearch.IsKeyboardFocused -or
+            ($ui.LocationRows.IsKeyboardFocusWithin -and $eventArgs.OriginalSource -isnot [Windows.Controls.Button]))) {
+        $eventArgs.Handled = $true
+        Close-LocationPicker -Apply
+    }
+})
+$script:controls.LocationSelect.Add_Click({ Close-LocationPicker -Apply })
+$script:controls.LocationConnect.Add_Click({ Close-LocationPicker -Apply -Connect })
+$script:controls.LocationAuto.Add_Click({
+    $best = Get-FastestVpnServer
+    if (-not $best) { Start-LocationPing; return }
+    $script:controls.LocationSearch.Clear()
+    $list = $script:controls.LocationRows
+    $list.SelectedValue = $best.Id
+    if ($list.SelectedItem) { $list.ScrollIntoView($list.SelectedItem) }
+    Update-LocationActions
+})
+$togglePing = {
+    if ($script:vpnPingRun) { Request-StopVpnPing } else { Start-LocationPing }
+}
+$script:controls.LocationPingAll.Add_Click($togglePing)
+$script:controls.VpnPingButton.Add_Click($togglePing)
 $script:controls.HomeSwitchServer.Add_Click({ Connect-SelectedVpn })
 $script:controls.HomeRefreshServers.Add_Click({
     if ($script:controls.VpnRefreshButton.IsEnabled) { Start-ManagerAction -Action VpnRefresh -VpnProfileId $script:controls.VpnProfileList.SelectedItem.Id }
@@ -2309,16 +2606,12 @@ $script:controls.VpnRefreshButton.Add_Click({
     $profile = $script:controls.VpnProfileList.SelectedItem
     if ($null -ne $profile) { Start-ManagerAction -Action VpnRefresh -VpnProfileId $profile.Id }
 })
-$script:controls.VpnPingButton.Add_Click({
-    $profile = $script:controls.VpnProfileList.SelectedItem
-    if ($profile -and $script:controls.VpnPingButton.IsEnabled) { Start-ManagerAction -Action VpnPing -VpnProfileId $profile.Id }
-})
 $script:controls.VpnConnectButton.Add_Click({ Connect-SelectedVpn })
 $script:controls.VpnConnectFastestButton.Add_Click({
     if (-not $script:controls.VpnConnectFastestButton.IsEnabled) { return }
     $fastestServer = Get-FastestVpnServer
     if ($fastestServer) {
-        $script:controls.VpnServerPicker.SelectedValue = $fastestServer.Id
+        Set-SelectedLocation $fastestServer.Id
         Connect-SelectedVpn
     }
 })
@@ -2405,6 +2698,7 @@ $timer.Interval = [TimeSpan]::FromMilliseconds(400)
 $timer.Add_Tick({
     Update-AdminAccess
     Receive-AppUpdateCheck
+    Receive-LocationPing
     Update-LiveVpnProbe
     if ($script:modulesLoaded -and [datetime]::UtcNow -ge $script:nextStatusRefresh) {
         $script:nextStatusRefresh = [datetime]::UtcNow.AddSeconds(5)
@@ -2440,6 +2734,11 @@ try {
     $null = $script:window.ShowDialog()
 } finally {
     $timer.Stop()
+    if ($script:vpnPingRun) {
+        Request-StopVpnPing -Discard
+        if ($script:vpnPingRun.Process.WaitForExit(1500)) { Receive-LocationPing }
+        else { $script:vpnPingRun.Process.Dispose() }
+    }
     Close-LiveVpnProbe
     Stop-ZapretSiteMonitorUi
     if ($null -ne $script:appUpdateRun) {

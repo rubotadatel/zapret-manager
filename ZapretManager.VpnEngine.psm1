@@ -824,7 +824,8 @@ function Set-VpnSelectedSlot {
 }
 
 function Measure-VpnUplink {
-    param([string]$Root, $Uplink, [string]$Url = 'https://cp.cloudflare.com/generate_204')
+    param([string]$Root, $Uplink, [string]$Url = 'https://cp.cloudflare.com/generate_204',
+        [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None)
     $identity = [ZapretManager.VpnProcess]::Get([int]$Uplink.ProcessId)
     if (-not $identity -or $identity.Creation -ne [long]$Uplink.Creation -or
         $identity.Path -ine (Get-VpnUplinkPath $Root $Uplink)) { throw 'Выбранный VPN-сервер отключён.' }
@@ -832,21 +833,53 @@ function Measure-VpnUplink {
     $process = [Diagnostics.Process]::GetProcessById([int]$Uplink.ProcessId)
     try {
         $password = [Text.Encoding]::ASCII.GetString($bytes)
-        $elapsed = [ZapretManager.VpnUrlTransport]::Measure($process, $Uplink.ProbePort, 'probe', $password, [uri]$Url, 1500, 6500)
+        $elapsed = [ZapretManager.VpnUrlTransport]::MeasureCancelable($process, $Uplink.ProbePort, 'probe', $password, [uri]$Url, 1500, 6500, $Stop)
         [Math]::Max(1, [int][Math]::Round($elapsed))
     } finally { $process.Dispose(); [Array]::Clear($bytes,0,$bytes.Length) }
 }
 
+function Get-ActiveVpnTcpReading {
+    param($Record, [Threading.CancellationToken]$Stop)
+    # Resolve only the saved identity of this connection, never the first
+    # profile in the list. Do not fetch a subscription during a live probe.
+    Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnProfiles.psm1') -ErrorAction Stop
+    $profile = Get-ZapretVpnProfiles | Where-Object Id -eq $Record.ProfileId | Select-Object -First 1
+    if (-not $profile) { return }
+    if ($profile.Scheme -in 'https','yaml') {
+        $server = Get-ZapretVpnServer -Id $profile.Id -ServerId $Record.ServerId
+    } else {
+        $link = Get-ZapretVpnProfileLink -Id $profile.Id
+        if ($link -match '^(?i:https?|yaml):') { return }
+        Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnConfig.psm1') -ErrorAction Stop
+        $server = (Resolve-ZapretVpnServers -Link $link).Servers[0]
+    }
+    if ($server -and $server.Id -eq $Record.ServerId) { Measure-ZapretVpnTcpFallback $server.Outbound $Stop }
+}
+
 function Measure-ZapretActiveVpnLatency {
     [CmdletBinding()]
-    param()
+    param([switch]$Detailed, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None, [string]$ExpectedSession)
     $running = Get-ManagedVpnRecord
     if (-not $running -or -not $running.Record.PSObject.Properties['Uplink']) { throw 'Переподключите VPN для измерения задержки.' }
+    if ($ExpectedSession -and $running.Record.Uplink.Creation -cne $ExpectedSession) { throw 'Сервер VPN изменился.' }
     Initialize-VpnSwitchTransport
-    $elapsed = Measure-VpnUplink (Get-VpnEngineRoot) $running.Record.Uplink
+    try {
+        $elapsed = Measure-VpnUplink (Get-VpnEngineRoot) $running.Record.Uplink -Stop $Stop
+        $reading = if ($Detailed) { [pscustomobject]@{Status='Connected'; Milliseconds=$elapsed} } else { $elapsed }
+    } catch {
+        $reason = $_.Exception.GetBaseException()
+        if (-not $Detailed -or $reason -isnot [ZapretManager.VpnEndpointException]) { throw }
+        $Stop.ThrowIfCancellationRequested()
+        try { $reading = Get-ActiveVpnTcpReading $running.Record $Stop } catch { $reading = $null }
+        if (-not $reading) { throw $reason }
+    }
+    $Stop.ThrowIfCancellationRequested()
     $again = Get-ManagedVpnRecord
-    if (-not $again -or $again.Record.Uplink.Creation -cne $running.Record.Uplink.Creation) { throw 'Сервер VPN изменился.' }
-    $elapsed
+    if (-not $again -or $again.Record.Uplink.Creation -cne $running.Record.Uplink.Creation -or
+        $again.Record.ProfileId -ne $running.Record.ProfileId -or $again.Record.ServerId -ne $running.Record.ServerId) {
+        throw 'Сервер VPN изменился.'
+    }
+    $reading
 }
 
 function Start-VpnUplink {

@@ -202,7 +202,9 @@ try {
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnProfiles.psm1') -ErrorAction Stop
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnEngine.psm1') -ErrorAction Stop
             Import-Module (Join-Path $PSScriptRoot 'ZapretManager.VpnUrlLatency.psm1') -ErrorAction Stop
-            Set-Content -LiteralPath "$ResultPath.progress" -Encoding UTF8 -Value 'Подготавливаю VPN-движки для проверки…'
+            $cancel = "$ResultPath.cancel"
+            $progress = "$ResultPath.progress"
+            $utf8 = [Text.UTF8Encoding]::new($false)
             if ($VpnServerId) {
                 $servers = @(Get-ZapretVpnServer -Id $VpnProfileId -ServerId $VpnServerId)
             } else {
@@ -214,15 +216,34 @@ try {
                     $servers = @((Resolve-ZapretVpnServers -Link $link).Servers)
                 }
             }
-            $outcome.Latencies = @(Invoke-ZapretVpnProbeEngines -Operation {
-                param($Binaries)
-                Measure-ZapretVpnUrlLatency -Servers $servers -Binaries $Binaries -OnProgress {
-                    param($Completed, $Total)
-                    Set-Content -LiteralPath "$ResultPath.progress" -Encoding UTF8 -Value "Проверяю HTTPS через VPN. Готово $Completed из $Total."
+            $connection = Get-ZapretManagedVpnState
+            if (-not $connection.Running -or $connection.NeedsReconnect -or $connection.ProfileId -ne $VpnProfileId) { $connection = $null }
+            if ($connection -and $servers.Count -gt 1) {
+                # Check the active slot first to keep its live display responsive.
+                $servers = @($servers | Where-Object Id -eq $connection.ServerId) +
+                           @($servers | Where-Object Id -ne $connection.ServerId)
+            }
+            $outcome.Latencies = @(if (-not [IO.File]::Exists($cancel)) {
+                Invoke-ZapretVpnProbeEngines -Operation {
+                    param($Binaries)
+                    Measure-ZapretVpnUrlLatency -Servers $servers -Binaries $Binaries -ActiveConnection $connection -IsCancelled {
+                        [IO.File]::Exists($cancel)
+                    } -OnProgress {
+                        param($Completed, $Total, $Row)
+                        # Append only opaque IDs and measurements. The UI ignores partial lines.
+                        $line = '{0} {1} {2}' -f $Row.Id, $Row.Status, $Row.Milliseconds
+                        [IO.File]::AppendAllText($progress, $line + [Environment]::NewLine, $utf8)
+                    }
                 }
             })
+            $outcome.Cancelled = [IO.File]::Exists($cancel)
             $responsive = @($outcome.Latencies | Where-Object Status -eq 'Connected').Count
-            $outcome.Message = "Сайт ответил через $responsive из $($outcome.Latencies.Count) VPN-серверов."
+            $tcp = @($outcome.Latencies | Where-Object Status -eq 'TcpOnly').Count
+            $denied = @($outcome.Latencies | Where-Object Status -eq 'AccessDenied').Count
+            $outcome.Message = if ($outcome.Cancelled) { "Проверка остановлена. Готово $($outcome.Latencies.Count) из $($servers.Count)." }
+                elseif ($denied -eq $servers.Count) { 'Windows отклонила подключение к серверам VPN (10013).' }
+                else { "Ответ по HTTPS получен через $responsive из $($servers.Count) серверов." }
+            if ($tcp) { $outcome.Message += " Только TCP — $tcp." }
         }
         'VpnConnect' {
             if (-not $VpnProfileId) { throw 'Выбери VPN-профиль.' }
