@@ -33,7 +33,7 @@ foreach ($name in @(
     'PreferencesNav', 'PreferencesPage', 'LightTheme', 'DarkTheme', 'LaunchAtLogin', 'LivePingInterval',
     'ManagerFrame','LocationPanel','LocationBackdrop','LocationProfile','LocationClose','LocationSearch','LocationSearchHint','LocationClear',
     'LocationAuto','LocationBestText','LocationBestArrow','LocationBestPing','LocationRows','LocationNone','LocationProgressText','LocationProgress',
-    'LocationChoice','LocationSelect','LocationConnect','LocationCount','LocationPingAll','LocationPingLabel','LocationPingIcon',
+    'LocationNotice','LocationChoice','LocationSelect','LocationConnect','LocationCount','LocationPingAll','LocationPingLabel','LocationPingIcon',
     'HomeVpnPing','LiveVpnPing','HomeLocationRow','HomeServerPicker','HomeSwitchServer','HomeRefreshServers',
     'PageTitle', 'HomeNav', 'VpnNav', 'TestsNav', 'SiteMonitorNav', 'UpdatesNav', 'DnsNav', 'FaqNav',
     'ServiceSettingsNav', 'ServiceSettingsPage', 'ServiceSettingsForm', 'GameModePicker', 'GamePortRanges', 'GameTcpPorts', 'GameUdpPorts',
@@ -302,7 +302,7 @@ function Update-LocationActions {
     $ui.LocationNone.Visibility = if ($state.View.Count) { 'Collapsed' } else { 'Visible' }
     $ui.LocationCount.Text = if ($state.Query) { "Найдено $($state.View.Count) из $($state.Index.Count)" } else { "Все серверы · $($state.Index.Count)" }
     $ui.LocationProgressText.Text = if ($checking) { "Проверено $($job.Results.Count) из $($job.Total)" }
-        elseif ($state.Checked -and $state.View.Count -and $state.View[0].Status -eq 'AccessDenied') { 'Windows отклонила подключение (10013)' }
+        elseif ($state.Denied -and -not $state.Best) { "Нет доступа · $($state.Denied)" }
         elseif ($state.Checked) { 'По задержке · сначала HTTPS' } else { 'Задержка' }
     $ui.LocationPingLabel.Text = if ($checking) { if ($job.Stopping) { 'Остановка…' } else { 'Остановить' } } else { 'Проверить пинг' }
     $ui.LocationPingIcon.Text = if ($checking) { [char]0xE71A } else { [char]0xE72C }
@@ -322,6 +322,16 @@ function Update-LocationActions {
         elseif ($checking) { 'Ищем лучший отклик через VPN…' }
         elseif ($state.Checked) { 'Нет ответа по HTTPS. Проверить ещё раз' }
         else { 'Проверить серверы и найти самый быстрый' }
+    $ui.LocationNotice.Text = if (-not $checking -and $state.Denied -gt 0 -and -not $best) {
+        if ($ui.ExternalVpnDetails.Visibility -eq 'Visible') {
+            'Windows отклонила подключение (10013). Обнаружен другой VPN. Проверьте, повторяется ли ошибка без него.'
+        } else {
+            'Windows отклонила подключение (10013). Проверьте доступ к серверу в другой сети или выберите другую локацию.'
+        }
+    } elseif (-not $checking -and $state.TcpCount -and -not $best) {
+        'По TCP измерена задержка до сервера. Для автоматического выбора нужен ответ сайта через VPN.'
+    } else { '' }
+    $ui.LocationNotice.Visibility = if ($ui.LocationNotice.Text) { 'Visible' } else { 'Collapsed' }
     $ui.LocationAuto.IsEnabled = [bool]$best -or (-not $job -and $ui.VpnPingButton.IsEnabled)
     $ui.LocationAuto.ToolTip = if ($best) { 'Выбрать сервер с наименьшей задержкой HTTPS' }
         else { 'Результаты TCP не участвуют в выборе оптимальной локации.' }

@@ -1884,7 +1884,7 @@
         <Grid x:Name="LocationPanel" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle"
               KeyboardNavigation.ControlTabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Contained">
             <Border x:Name="LocationBackdrop" Background="#98081427"/>
-            <Border Width="550" MaxHeight="628" Margin="20" Padding="20,17,20,16" CornerRadius="15"
+            <Border Width="550" MaxHeight="618" Margin="20" Padding="20,17,20,16" CornerRadius="15"
                     Background="{DynamicResource ManagerSurface}" BorderBrush="{DynamicResource ManagerLine}" BorderThickness="1">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -1947,12 +1947,14 @@
                         </Grid>
                     </Button>
                     <Grid Grid.Row="3" Margin="1,12,1,5">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <DockPanel>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" x:Name="LocationNotice" Visibility="Collapsed" Style="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12"
+                                   Margin="0,0,0,8" LineHeight="17" AutomationProperties.LiveSetting="Polite"/>
+                        <DockPanel Grid.Row="1">
                             <TextBlock DockPanel.Dock="Right" x:Name="LocationProgressText" FontSize="12" Style="{StaticResource Muted}" Margin="5,0,7,0"/>
                             <TextBlock x:Name="LocationCount" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource ManagerMuted}" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
-                        <ProgressBar Grid.Row="1" x:Name="LocationProgress" Height="3" Margin="0,6,0,0" Visibility="Collapsed"
+                        <ProgressBar Grid.Row="2" x:Name="LocationProgress" Height="3" Margin="0,6,0,0" Visibility="Collapsed"
                                      Foreground="#397AEA" BorderThickness="0" Background="{DynamicResource ManagerLine}"/>
                     </Grid>
                     <Grid Grid.Row="4">

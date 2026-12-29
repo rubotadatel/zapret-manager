@@ -54,6 +54,26 @@ function Get-ZapretVpnState {
         }
     }
 
+    # A split tunnel may use /2 or more specific routes, leaving /0 and /1
+    # to Ethernet. Ask Windows about the numeric HTTPS fallback destination.
+    # This is a local route lookup only, with no DNS or outgoing connection.
+    $tunnels = @{}
+    foreach ($index in $adapters.Keys) {
+        $adapter = $adapters[$index]
+        $signature = "$($adapter.Name) $($adapter.InterfaceDescription)"
+        if ($signature -match $vpnPattern -and $signature -notmatch $excludedPattern) { $tunnels[$index] = $adapter }
+    }
+    if ($tunnels.Count) {
+        try {
+            $routed = Find-NetRoute -RemoteIPAddress '1.1.1.1' -ErrorAction Stop |
+                Where-Object { $_.PSObject.Properties['DestinationPrefix'] } | Select-Object -First 1
+            if ($routed -and $tunnels.ContainsKey([int]$routed.InterfaceIndex)) {
+                $adapter = $tunnels[[int]$routed.InterfaceIndex]
+                return [pscustomobject]@{ Connected=$true; Name=$adapter.Name; InterfaceIndex=[int]$adapter.ifIndex }
+            }
+        } catch { Write-Verbose 'The optional VPN route lookup is unavailable.' }
+    }
+
     # Windows native VPN connections can intentionally leave the default route on Ethernet or Wi-Fi.
     if (Get-Command Get-VpnConnection -ErrorAction SilentlyContinue) {
         try {

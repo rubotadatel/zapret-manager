@@ -243,6 +243,7 @@ try {
             $outcome.Message = if ($outcome.Cancelled) { "Проверка остановлена. Готово $($outcome.Latencies.Count) из $($servers.Count)." }
                 elseif ($denied -eq $servers.Count) { 'Windows отклонила подключение к серверам VPN (10013).' }
                 else { "Ответ по HTTPS получен через $responsive из $($servers.Count) серверов." }
+            if ($denied -and $denied -ne $servers.Count) { $outcome.Message += " Отказ Windows (10013) — $denied." }
             if ($tcp) { $outcome.Message += " Только TCP — $tcp." }
         }
         'VpnConnect' {

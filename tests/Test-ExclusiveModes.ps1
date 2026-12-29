@@ -143,3 +143,23 @@ Check ((& $network { Get-ZapretVpnState }).Connected) 'A known Windows VPN was l
 & $network { $script:rasMode = 'empty'; $script:adaptersFail = $false }
 Check (-not (& $network { Get-ZapretVpnState }).Connected) 'Healthy providers could not report that VPN is off'
 'PASS: network discovery distinguishes unavailable, connected and disconnected.'
+
+& $network {
+    $script:targetIndex = 42
+    function script:Get-NetAdapter { [CmdletBinding()] param([switch]$IncludeHidden)
+        [pscustomobject]@{Name='Ethernet'; Status='Up'; HardwareInterface=$true; ifIndex=1}
+        [pscustomobject]@{Name='Test'; InterfaceDescription='sing-tun Tunnel'; Status='Up'; HardwareInterface=$false; ifIndex=42}
+    }
+    function script:Get-NetRoute { [CmdletBinding()] param($DestinationPrefix)
+        [pscustomobject]@{DestinationPrefix='0.0.0.0/0'; InterfaceIndex=1; State='Alive'; RouteMetric=10; InterfaceMetric=15}
+    }
+    function script:Find-NetRoute { [CmdletBinding()] param($RemoteIPAddress)
+        if ($RemoteIPAddress -ne '1.1.1.1') { throw 'Unexpected endpoint' }
+        [pscustomobject]@{DestinationPrefix='0.0.0.0/2'; InterfaceIndex=$script:targetIndex}
+    }
+}
+Check ((& $network { Get-ZapretVpnState }).InterfaceIndex -eq 42) 'Missed a split tunnel used by the HTTPS test'
+Check (-not (& $network { Get-ZapretVpnState -ExcludeInterfaceName Test }).Connected) 'Counted the managed tunnel as external'
+& $network { $script:targetIndex=1 }
+Check (-not (& $network { Get-ZapretVpnState }).Connected) 'Counted an idle VPN adapter without a route'
+'PASS: split tunnel lookup detects a routed VPN and excludes idle or managed interfaces.'

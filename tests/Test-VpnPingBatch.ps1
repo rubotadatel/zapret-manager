@@ -100,3 +100,39 @@ try {
         'PASS: bulk probe results, shared deadline, loopback and UDP exclusion, private data isolation, active cancellation.'
     }
 } finally { $server.Dispose() }
+
+# Test the active branch inside the actual runspace pool. A dummy
+# engine refuses to launch a second session and has no access to real profiles.
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('zm-probe-test-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($fixture)
+$fake = Join-Path $fixture 'ZapretManager.VpnEngine.psm1'
+$transport = Join-Path $fixture 'ZapretManager.VpnUrlLatency.psm1'
+try {
+    [IO.File]::Copy((Join-Path $root 'ZapretManager.VpnUrlLatency.psm1'), $transport)
+    [IO.File]::WriteAllText($fake, {
+        function Get-ZapretManagedVpnState {
+            [pscustomobject]@{Running=$true;ProfileId='a'*32;ServerId='b'*64;ProbeSession='12345'}
+        }
+        function Measure-ZapretActiveVpnLatency {
+            param([switch]$Detailed,$Stop,$ExpectedSession)
+            if (-not $Detailed -or $Stop.IsCancellationRequested -or $ExpectedSession -ne '12345') {throw 'Expected active session'}
+            [pscustomobject]@{ Status='Connected'; Milliseconds=124 }
+        }
+        function New-ZapretVpnProbeConfiguration { throw 'Duplicate VPN session!' }
+    }.ToString())
+    $fixtureModule = Import-Module $transport -PassThru -Force
+    & $fixtureModule {
+        $state = [pscustomobject]@{ProfileId='a'*32;ServerId='b'*64;ProbeSession='12345'}
+        $servers = @([pscustomobject]@{Id=$state.ServerId;Outbound=@{}})
+        $result = Measure-ZapretVpnUrlLatency -Servers $servers -Binaries @{} -ActiveConnection $state
+        if ($result.Status -ne 'Connected' -or $result.Milliseconds -ne 124) {throw 'Did not reuse the active connection'}
+        $state.ProbeSession = 'other'
+        $result = Measure-ZapretVpnUrlLatency -Servers $servers -Binaries @{} -ActiveConnection $state
+        if ($result.Status -ne 'ProbeError' -or $result.Milliseconds) {throw 'Accepted a stale connection'}
+    }
+    'PASS: active connection re-used in pool, stale measurements discarded.'
+} finally {
+    [IO.File]::Delete($fake)
+    [IO.File]::Delete($transport)
+    [IO.Directory]::Delete($fixture)
+}

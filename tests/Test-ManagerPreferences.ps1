@@ -202,6 +202,14 @@ try {
     $one = Find-PingButton $first
     Invoke-Click $one
     Check ($actions[-1] -eq "VpnPing/$profileKey/$keyA") 'Row ping ran on the wrong server'
+    foreach ($row in $locations.Table.DefaultView) { Set-ZmLocationResult $row ([pscustomobject]@{Status='AccessDenied';Milliseconds=$null}) }
+    Update-ZmLocationOrder $locations
+    $ui.ExternalVpnDetails.Visibility = 'Visible'
+    Set-VpnButtons
+    Check (-not (Get-FastestVpnServer) -and $ui.LocationNotice.Text -like '*10013*другой VPN*') 'Missing split tunnel diagnostic'
+    $ui.ExternalVpnDetails.Visibility = 'Collapsed'
+    Set-VpnButtons
+    Check ($ui.LocationNotice.Text -like '*10013*' -and $ui.LocationNotice.Text -notlike '*другой VPN*') 'Reported a non-existing VPN'
     Invoke-Click $ui.LocationClose
 } finally {
     $script:vpnPingRun = $null

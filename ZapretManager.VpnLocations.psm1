@@ -136,7 +136,7 @@ function New-ZmLocationModel {
     # Sorting and filtering the display view never changes the saved server.
     [pscustomobject]@{
         ProfileId=$ProfileId; Index=$index; Table=$table; View=[Data.DataView]::new($table)
-        ActiveId=''; Best=$null; Origin=$null; Query=''; Checked=$false
+        ActiveId=''; Best=$null; Origin=$null; Query=''; Checked=$false; Denied=0; TcpCount=0
     }
 }
 
@@ -166,7 +166,10 @@ function Update-ZmLocationOrder {
     }
     $Model.Best = $null
     $Model.Checked = $false
+    $Model.Denied = $Model.TcpCount = 0
     foreach ($entry in $Model.Table.DefaultView) {
+        if ($entry.Status -eq 'AccessDenied') { $Model.Denied++ }
+        if ($entry.Status -eq 'TcpOnly') { $Model.TcpCount++ }
         if ($entry.Status -and $entry.Status -ne 'Pending') { $Model.Checked = $true }
         if ($entry.Status -ne 'Connected' -or $entry.Rank -ne 0) { continue }
         if (-not $Model.Best -or $entry.LatencyMs -lt $Model.Best.LatencyMs) { $Model.Best = $entry }
